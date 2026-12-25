@@ -61,6 +61,7 @@
 // #define OLED_TIMEOUT 300000 // Oled timeout in ms (0 to disable)
 #define OLED_TIMEOUT 600000 // 10 min
 
+#define OLED_DISPLAY_128X64
 #define SPLIT_OLED_ENABLE
 
 // Intervalo de actualización del OLED en ms (evita saturación y lag)
