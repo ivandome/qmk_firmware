@@ -29,10 +29,10 @@ char oled_lines[OLED_NUM_LINES][OLED_LINE_LENGTH] = {
 bool dirty_lines[OLED_NUM_LINES] = {true, true, true, true};
 
 // --- VARIABLES DE DEBUG ESCLAVO ---
-volatile uint32_t slave_rpc_count = 0;
+volatile uint32_t slave_rpc_count   = 0;
 volatile uint32_t slave_last_rpc_ms = 0;
-volatile uint32_t slave_scan_count = 0;
-volatile uint32_t slave_scan_rate = 0;
+volatile uint32_t slave_scan_count  = 0;
+volatile uint32_t slave_scan_rate   = 0;
 // Nuevas variables para detalle de paquetes
 volatile uint8_t slave_last_line = 0;
 volatile uint8_t slave_last_size = 0;
@@ -105,8 +105,8 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
     ),
     [_ADJUST] = LAYOUT(
       _______, _______, _______, QWERTY , _______, _______,                                    _______, _______, _______, _______,  _______, _______,
-      _______, _______, _______, DVORAK , _______, _______,                                    RGB_TOG, RGB_SAI, RGB_HUI, RGB_VAI,  RGB_MOD, _______,
-      _______, _______, _______, COLEMAK, _______, _______,_______, _______, _______, _______, _______, RGB_SAD, RGB_HUD, RGB_VAD, RGB_RMOD, _______,
+      _______, _______, _______, DVORAK , _______, _______,                                    RM_TOGG, RM_SATU, RM_HUEU, RM_VALU,  RM_NEXT, _______,
+      _______, _______, _______, COLEMAK, _______, _______,_______, _______, _______, _______, _______, RM_SATD, RM_HUED, RM_VALD, RM_PREV, _______,
                                  _______, _______, _______,_______, _______, _______, _______, _______, _______, _______
     ),
 };
@@ -188,23 +188,24 @@ bool oled_task_user(void) {
                 // Líneas 0 y 1: Texto del usuario (USB)
                 oled_write(oled_lines[i], false);
                 int current_len = strlen(oled_lines[i]);
-                for (int s = current_len; s < 21; s++) oled_write_char(' ', false);
-            } 
-            else if (i == 2) {
+                for (int s = current_len; s < 21; s++)
+                    oled_write_char(' ', false);
+            } else if (i == 2) {
                 // Línea 2: Datos de Comunicación (Último paquete)
                 // RPC:Total L:IndexLine S:Size
                 snprintf(debug_buf, sizeof(debug_buf), "RPC:%lu L:%u S:%u", slave_rpc_count, slave_last_line, slave_last_size);
                 oled_write(debug_buf, false);
                 int current_len = strlen(debug_buf);
-                for (int s = current_len; s < 21; s++) oled_write_char(' ', false);
-            }
-            else if (i == 3) {
+                for (int s = current_len; s < 21; s++)
+                    oled_write_char(' ', false);
+            } else if (i == 3) {
                 // Línea 3: Rendimiento y Tiempo
                 uint32_t uptime = timer_read32() / 1000;
                 snprintf(debug_buf, sizeof(debug_buf), "Hz:%lu Up:%lus", slave_scan_rate, uptime);
                 oled_write(debug_buf, false);
                 int current_len = strlen(debug_buf);
-                for (int s = current_len; s < 21; s++) oled_write_char(' ', false);
+                for (int s = current_len; s < 21; s++)
+                    oled_write_char(' ', false);
             }
         }
     }
@@ -221,8 +222,8 @@ void slave_oled_sync_handler(uint8_t in_buflen, const void *in_data, uint8_t out
 
     slave_rpc_count++;
     slave_last_rpc_ms = timer_read32();
-    slave_last_line = line_idx;
-    slave_last_size = in_buflen;
+    slave_last_line   = line_idx;
+    slave_last_size   = in_buflen;
 
     // Verificación de seguridad
 
@@ -243,8 +244,8 @@ void slave_oled_sync_handler(uint8_t in_buflen, const void *in_data, uint8_t out
 }
 
 void keyboard_pre_init_user(void) {
-    setPinOutput(24);
-    writePinHigh(24);
+    gpio_set_pin_output(24);
+    gpio_write_pin_high(24);
 }
 
 void keyboard_post_init_user(void) {
@@ -297,9 +298,9 @@ void housekeeping_task_user(void) {
         static uint32_t last_scan_ms = 0;
         slave_scan_count++;
         if (timer_elapsed32(last_scan_ms) > 1000) {
-            slave_scan_rate = slave_scan_count;
+            slave_scan_rate  = slave_scan_count;
             slave_scan_count = 0;
-            last_scan_ms = timer_read32();
+            last_scan_ms     = timer_read32();
         }
     }
 

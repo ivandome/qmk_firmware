@@ -27,10 +27,10 @@ Para compilar y flashear este keymap (asumiendo que estás en la raíz de `qmk_f
 
 ```bash
 # Compilar
-qmk compile -kb splitkb/kyria/rev3 -km ivandome_rev3_v0.2
+qmk compile -kb splitkb/kyria/rev3 -km ivandome_rev3_v0.2 -e CONVERT_TO=rp2040_ce
 
 # Flashear (pon el teclado en modo bootloader primero)
-qmk flash -kb splitkb/kyria/rev3 -km ivandome_rev3_v0.2
+qmk flash -kb splitkb/kyria/rev3 -km ivandome_rev3_v0.2 -e CONVERT_TO=rp2040_ce
 ```
 
 ### Uso de Herramientas Python
