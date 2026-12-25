@@ -1,6 +1,6 @@
 # Proyecto: Kyria Custom Keymap (ivandome_rev3_v0.2)
 
-Este proyecto contiene un firmware altamente personalizado para el teclado split **Kyria Rev3** (basado en el microcontrolador **RP2040**), junto con herramientas de integración en Python para el control externo de sus pantallas OLED y LEDs.
+Este proyecto contiene un firmware altamente personalizado para el teclado split **Kyria Rev3** (basado en el microcontrolador **RP2040**), junto con una herramienta de integración en Python para el control externo de sus pantallas OLED y LEDs.
 
 ## 🚀 Resumen Técnico
 
@@ -9,15 +9,14 @@ Este proyecto contiene un firmware altamente personalizado para el teclado split
 - **Características Clave:**
   - **Sincronización OLED Custom:** Utiliza transacciones RPC personalizadas para enviar texto desde el lado maestro al esclavo.
   - **Dashboard de Debug:** La pantalla derecha muestra telemetría en tiempo real (RPC count, tasa de escaneo en Hz, uptime).
-  - **Integración RawHID:** Permite a una computadora host enviar comandos (texto OLED, control de LEDs) directamente al teclado mediante Python.
-  - **Optimización de Rendimiento:** Intervalos de actualización OLED controlados para evitar saturación del bus I2C y lag en el escaneo de teclas.
+  - **Integración RawHID:** Permite a una computadora host enviar comandos (texto OLED, control de LEDs, estado) directamente al teclado mediante Python, con ACK de respuesta.
+  - **Optimización de Rendimiento:** Intervalos de actualización OLED controlados por `OLED_UPDATE_INTERVAL` para evitar saturación del bus I2C y lag en el escaneo de teclas.
 
 ## 📂 Estructura del Proyecto
 
-- `keymap.c`: Lógica principal del teclado, gestión de capas, y manejo de transacciones RPC.
+- `keymap.c`: Lógica principal del teclado, gestión de capas, protocolo RawHID, y manejo de transacciones RPC.
 - `config.h` & `rules.mk`: Configuración de hardware, habilitación de RawHID, Consola y Matrix RGB.
-- `control_kyria.py`: Script principal para interactuar con el teclado desde el terminal (envío de texto a líneas específicas del OLED).
-- `scan_devices.py` & `test_oled.py`: Utilidades para diagnóstico de conexión HID.
+- `kyria.py`: CLI única para interactuar con el teclado desde el terminal.
 - `venv/`: Entorno virtual Python para las dependencias de los scripts.
 
 ## 🛠️ Comandos de Construcción y Uso
@@ -33,21 +32,49 @@ qmk compile -kb splitkb/kyria/rev3 -km ivandome_rev3_v0.2 -e CONVERT_TO=rp2040_c
 qmk flash -kb splitkb/kyria/rev3 -km ivandome_rev3_v0.2 -e CONVERT_TO=rp2040_ce
 ```
 
-### Uso de Herramientas Python
-Los scripts permiten controlar el teclado en tiempo real. Se recomienda utilizar el entorno virtual:
+### Uso de la CLI Python
+La herramienta permite controlar el teclado en tiempo real. Se recomienda utilizar el entorno virtual:
 
 ```bash
 # Instalación inicial
 python3 -m venv venv
 ./venv/bin/pip install -r requirements.txt
 
-# Enviar texto a la línea 0 del OLED derecho
-./venv/bin/python control_kyria.py --line 0 --text "Hola Mundo"
+# Mostrar texto en una línea del OLED esclavo (líneas 0 y 1)
+./venv/bin/python kyria.py text 0 "Hola Mundo"
+./venv/bin/python kyria.py text 1 "Segunda línea"
+
+# Encender la matriz RGB con un color fijo o apagarla
+./venv/bin/python kyria.py led on --color "#00FF00"
+./venv/bin/python kyria.py led off
+
+# Consultar versión de protocolo, capa activa y estado RGB
+./venv/bin/python kyria.py status
+
+# Listar interfaces QMK Raw HID encontradas
+./venv/bin/python kyria.py scan
 ```
+
+## 🔌 Protocolo Raw HID (v2)
+
+Reportes de 32 bytes (host → teclado), con ACK de 32 bytes (teclado → host).
+
+| Comando | Byte 0 | Datos |
+| --- | --- | --- |
+| LED ON | `0x01` | `[1]=R`, `[2]=G`, `[3]=B` |
+| LED OFF | `0x02` | — |
+| Texto OLED | `0x03` | `[1]=línea (0-1)`, `[2..]=UTF-8 (máx. 21 bytes)` |
+| Estado | `0x04` | — |
+
+ACK: `[0]=comando`, `[1]=estado` (`0=OK`, `1=longitud inválida`, `2=línea inválida`, `3=comando desconocido`).
+Para `CMD_OLED_TEXT` OK: `[2]=línea`, `[3]=bytes aceptados`.
+Para `CMD_STATUS` OK: `[2]=versión de protocolo (2)`, `[3]=RGB habilitada`, `[4]=capa activa`, `[5]=LED host activo`, `[6]=líneas de usuario`, `[7]=máximo de bytes por línea`.
+
+La CLI descubre el teclado por **usage page `0xFF60` / usage `0x61`** (QMK Raw HID), no por número de interfaz.
 
 ## 🧠 Convenciones de Desarrollo
 
-1. **Gestión de Memoria OLED:** Las líneas de texto se almacenan en un buffer de 4x22 bytes. Los cambios se marcan como "sucios" (`dirty_lines`) y se sincronizan de forma asíncrona en el `housekeeping_task_user` para no impactar la latencia de escritura.
-2. **Seguridad RawHID:** Se implementan protecciones contra desbordamiento de búfer y terminaciones nulas en la recepción de paquetes USB.
+1. **Gestión de Memoria OLED:** Las líneas de usuario (2 líneas x 22 bytes) se almacenan en `oled_lines`. Los cambios se marcan como "sucios" (`dirty_lines`) y se sincronizan de forma asíncrona en `housekeeping_task_user`; solo se limpia el flag si el envío RPC fue aceptado.
+2. **Seguridad RawHID:** Se validan longitudes, rango de línea y terminación nula en la recepción de paquetes USB; los textos se truncan sin partir caracteres UTF-8 en el host.
 3. **Depuración:** La tasa de escaneo (Hz) en el lado esclavo es un indicador crítico de salud. Valores >1000Hz son ideales.
 4. **Layout:** El teclado utiliza un sistema de capas (QWERTY, Dvorak, Colemak, Nav, Sym, Fun, Adjust) optimizado para minimalismo y ergonomía.

@@ -241,19 +241,31 @@ The OLEDs display the current layer at the top of the active layers stack, the K
 
 **Slave Side Debug Panel (Custom):**
 The right OLED is currently configured with a diagnostic dashboard to monitor health and performance:
-- **Lines 0-1**: User defined text (received via RawHID/USB).
+- **Lines 0-1**: User defined text (received via RawHID/USB, max 21 bytes per line).
 - **Line 2 (RPC/L/S)**: 
     - `RPC`: Total synchronization packets received.
-    - `L`: Index of the last line updated (0-3).
+    - `L`: Index of the last line updated (0-1).
     - `S`: Size of the last packet in bytes.
 - **Line 3 (Hz/Up)**: 
     - `Hz`: Actual scan rate (loops per second). Healthy values are >1000Hz.
     - `Up`: Uptime in seconds.
 
+**Host Control (Raw HID, protocol v2):**
+Use `kyria.py` (inside the keymap folder) with the Python venv:
+```bash
+./venv/bin/python kyria.py text 0 "Hello"      # lines 0 or 1, max 21 UTF-8 bytes
+./venv/bin/python kyria.py led on --color "#00FF00"
+./venv/bin/python kyria.py led off
+./venv/bin/python kyria.py status
+./venv/bin/python kyria.py scan
+```
+Commands use 32-byte Raw HID reports: `0x01` LED ON (`R,G,B`), `0x02` LED OFF, `0x03` OLED text (`line` + UTF-8 text), `0x04` status. The keyboard replies with a 32-byte ACK (`[0]=command`, `[1]=status`, `0=OK`). `kyria.py` locates the keyboard by QMK Raw HID usage page `0xFF60` / usage `0x61`, so it is unaffected by the interface numbering. While LED ON is active it overlays a solid color on top of the RGB effect; LED OFF disables the RGB matrix.
+
 **Performance Optimizations:**
-- `OLED_UPDATE_INTERVAL` is set to 100ms to prevent I2C bus saturation and keyboard lag.
+- `OLED_UPDATE_INTERVAL` is set to 100ms and enforced by the QMK core to prevent I2C bus saturation and keyboard lag.
 - `SPLIT_WATCHDOG_ENABLE` is disabled to prevent bootloops during slave initialization.
 - Scan rate (Hz) measurement is handled in `housekeeping_task_user` for high precision.
+- Split OLED sync sends one dirty line per `housekeeping` cycle and only clears the dirty flag when the RPC send succeeds.
 
 ### Underglow
 The underglow LEDs should be red.

@@ -14,19 +14,24 @@
 // --- CONFIGURACIÓN OLED ---
 // 21 caracteres visibles + 1 nulo = 22 bytes
 #define OLED_LINE_LENGTH 22
+#define OLED_MAX_TEXT (OLED_LINE_LENGTH - 1)
+// Líneas de texto de usuario visibles en el OLED esclavo (0 y 1).
+// Las filas 2 y 3 del display están reservadas para el dashboard de debug.
+#define OLED_USER_LINES 2
 #define OLED_NUM_LINES 4
 
-// Buffer de memoria para las 4 líneas
-char oled_lines[OLED_NUM_LINES][OLED_LINE_LENGTH] = {
+// Versión del protocolo Raw HID host -> teclado
+#define PROTOCOL_VERSION 2
+
+// Buffer de memoria para las líneas de usuario
+char oled_lines[OLED_USER_LINES][OLED_LINE_LENGTH] = {
     "ESPERANDO DATOS...", // Linea 0
-    "",                   // Linea 1
-    "",                   // Linea 2
-    ""                    // Linea 3
+    ""                    // Linea 1
 };
 
 // Flags para saber qué líneas han cambiado y necesitan enviarse al esclavo
 // Esto permite acumular cambios mientras el teclado duerme
-bool dirty_lines[OLED_NUM_LINES] = {true, true, true, true};
+bool dirty_lines[OLED_USER_LINES] = {true, true};
 
 // --- VARIABLES DE DEBUG ESCLAVO ---
 volatile uint32_t slave_rpc_count   = 0;
@@ -41,6 +46,13 @@ volatile uint8_t slave_last_size = 0;
 #define CMD_LED_ON 0x01
 #define CMD_LED_OFF 0x02
 #define CMD_OLED_TEXT 0x03
+#define CMD_STATUS 0x04
+
+// Estados de la respuesta (ACK) del teclado hacia el host
+#define ACK_OK 0
+#define ACK_INVALID_LENGTH 1
+#define ACK_INVALID_LINE 2
+#define ACK_UNKNOWN_COMMAND 3
 
 enum layers {
     _QWERTY = 0,
@@ -115,13 +127,7 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
 oled_rotation_t oled_init_user(oled_rotation_t rotation) { return OLED_ROTATION_180; }
 
 bool oled_task_user(void) {
-    // Limitación de tasa de refresco para no saturar el bus I2C
-    static uint16_t oled_timer = 0;
-    if (timer_elapsed(oled_timer) < OLED_UPDATE_INTERVAL) {
-        return false;
-    }
-    oled_timer = timer_read();
-
+    // El refresco lo limita el core con OLED_UPDATE_INTERVAL.
     if (is_keyboard_master()) {
         // ============================================================
         // LADO MAESTRO (Izquierdo/USB): Muestra Estado Original
@@ -184,7 +190,7 @@ bool oled_task_user(void) {
         for (int i = 0; i < OLED_NUM_LINES; i++) {
             oled_set_cursor(0, i * 2);
 
-            if (i < 2) {
+            if (i < OLED_USER_LINES) {
                 // Líneas 0 y 1: Texto del usuario (USB)
                 oled_write(oled_lines[i], false);
                 int current_len = strlen(oled_lines[i]);
@@ -217,6 +223,12 @@ bool oled_task_user(void) {
 // --- SINCRONIZACIÓN SPLIT ---
 // Esta función se ejecuta en el ESCLAVO cuando recibe datos
 void slave_oled_sync_handler(uint8_t in_buflen, const void *in_data, uint8_t out_buflen, void *out_data) {
+    (void)out_buflen;
+    (void)out_data;
+
+    // Paquete mínimo: [índice] + al menos un byte de texto/nulo.
+    if (in_buflen < 2) return;
+
     const uint8_t *data     = (const uint8_t *)in_data;
     uint8_t        line_idx = data[0];
 
@@ -225,22 +237,14 @@ void slave_oled_sync_handler(uint8_t in_buflen, const void *in_data, uint8_t out
     slave_last_line   = line_idx;
     slave_last_size   = in_buflen;
 
-    // Verificación de seguridad
+    if (line_idx >= OLED_USER_LINES) return;
 
-    // Verificación de seguridad
-    if (line_idx < OLED_NUM_LINES) {
-        // Copiar texto. Restamos 1 al tamaño porque el primer byte era el índice.
-        // in_buflen incluye el índice + texto + nulo.
-        uint8_t text_len = in_buflen - 1;
+    // In_buflen incluye el índice; el maestro envía texto + nulo.
+    uint8_t text_len = in_buflen - 1;
+    if (text_len > OLED_MAX_TEXT) text_len = OLED_MAX_TEXT;
 
-        // Protección extra contra desbordamiento en el esclavo
-        if (text_len >= OLED_LINE_LENGTH) text_len = OLED_LINE_LENGTH - 1;
-
-        memcpy(oled_lines[line_idx], &data[1], text_len);
-
-        // Garantizar terminación nula
-        oled_lines[line_idx][text_len] = '\0';
-    }
+    memcpy(oled_lines[line_idx], &data[1], text_len);
+    oled_lines[line_idx][text_len] = '\0';
 }
 
 void keyboard_pre_init_user(void) {
@@ -254,40 +258,111 @@ void keyboard_post_init_user(void) {
 }
 
 // --- RECEPCIÓN RAW HID ---
+#ifdef RGB_MATRIX_ENABLE
+static bool    host_led_active = false;
+static uint8_t host_led_r = 0, host_led_g = 0, host_led_b = 0;
+
+// Se ejecuta después de cada efecto: pinta el color pedido por el host
+// por encima de la animación activa mientras host_led_active esté en true.
+bool rgb_matrix_indicators_user(void) {
+    if (host_led_active) {
+        rgb_matrix_set_color_all(host_led_r, host_led_g, host_led_b);
+    }
+    return true;
+}
+#endif
+
+static void raw_hid_send_ack(uint8_t cmd, uint8_t status, const uint8_t *payload, uint8_t payload_len) {
+    uint8_t ack[32] = {0};
+    ack[0]          = cmd;
+    ack[1]          = status;
+    for (uint8_t i = 0; i < payload_len && (uint8_t)(2 + i) < sizeof(ack); i++) {
+        ack[2 + i] = payload[i];
+    }
+    raw_hid_send(ack, sizeof(ack));
+}
+
 void raw_hid_receive(uint8_t *data, uint8_t length) {
-    switch (data[0]) {
-        case CMD_LED_ON:
-            // Aplicar el color recibido desde el host (R, G, B)
-            rgb_matrix_set_color_all(data[1], data[2], data[3]);
-            break;
+    if (length < 2) return;
 
-        case CMD_LED_OFF:
-            rgb_matrix_set_color_all(0, 0, 0);
-            // writePinHigh(24);
-            break;
+    uint8_t cmd = data[0];
 
-        case CMD_OLED_TEXT: { // Bloque para variables locales
+    switch (cmd) {
+        case CMD_LED_ON: {
+#ifdef RGB_MATRIX_ENABLE
+            if (length < 4) {
+                raw_hid_send_ack(cmd, ACK_INVALID_LENGTH, NULL, 0);
+                break;
+            }
+            host_led_r      = data[1];
+            host_led_g      = data[2];
+            host_led_b      = data[3];
+            host_led_active = true;
+            rgb_matrix_enable_noeeprom();
+            uint8_t echo[3] = {host_led_r, host_led_g, host_led_b};
+            raw_hid_send_ack(cmd, ACK_OK, echo, sizeof(echo));
+#else
+            raw_hid_send_ack(cmd, ACK_UNKNOWN_COMMAND, NULL, 0);
+#endif
+        } break;
+
+        case CMD_LED_OFF: {
+#ifdef RGB_MATRIX_ENABLE
+            host_led_active = false;
+            rgb_matrix_disable_noeeprom();
+            raw_hid_send_ack(cmd, ACK_OK, NULL, 0);
+#else
+            raw_hid_send_ack(cmd, ACK_UNKNOWN_COMMAND, NULL, 0);
+#endif
+        } break;
+
+        case CMD_OLED_TEXT: {
+            if (length < 3) {
+                raw_hid_send_ack(cmd, ACK_INVALID_LENGTH, NULL, 0);
+                break;
+            }
             uint8_t line_index = data[1];
+            if (line_index >= OLED_USER_LINES) {
+                raw_hid_send_ack(cmd, ACK_INVALID_LINE, NULL, 0);
+                break;
+            }
 
-            // 1. Protección de rango de línea
-            if (line_index >= OLED_NUM_LINES) return;
-
-            // 2. Protección de terminación nula del paquete USB
-            // Esto es CRUCIAL para evitar lecturas de memoria prohibida
+            // Forzamos terminación nula en el último byte del reporte USB
             data[length - 1] = '\0';
 
-            // 3. Copia segura al buffer
-            // Usamos snprintf para no pasarnos jamás de OLED_LINE_LENGTH
-            snprintf(oled_lines[line_index], OLED_LINE_LENGTH, "%s", (char *)&data[2]);
+            size_t text_len = strnlen((const char *)&data[2], (size_t)(length - 2));
+            if (text_len > OLED_MAX_TEXT) text_len = OLED_MAX_TEXT;
 
-            // 4. Marcamos la línea como "Sucia" (Dirty)
-            // NO sincronizamos aquí directamente. Lo hará housekeeping_task_user
-            // cuando sea seguro y la pantalla esté encendida.
+            memcpy(oled_lines[line_index], &data[2], text_len);
+            oled_lines[line_index][text_len] = '\0';
+
+            // Marcamos la línea como "Sucia" (Dirty). La sincronización
+            // al esclavo se hace en housekeeping_task_user.
             dirty_lines[line_index] = true;
 
-            // Debug (visible si usas 'qmk console')
-            // uprintf("OLED L%d: %s\n", line_index, oled_lines[line_index]);
+            uint8_t detail[2] = {line_index, (uint8_t)text_len};
+            raw_hid_send_ack(cmd, ACK_OK, detail, sizeof(detail));
         } break;
+
+        case CMD_STATUS: {
+            uint8_t info[6] = {0};
+            info[0]         = PROTOCOL_VERSION;
+#ifdef RGB_MATRIX_ENABLE
+            info[1] = rgb_matrix_is_enabled();
+            info[3] = host_led_active;
+#else
+            info[1] = 0;
+            info[3] = 0;
+#endif
+            info[2] = (uint8_t)get_highest_layer(layer_state | default_layer_state);
+            info[4] = OLED_USER_LINES;
+            info[5] = OLED_MAX_TEXT;
+            raw_hid_send_ack(cmd, ACK_OK, info, sizeof(info));
+        } break;
+
+        default:
+            raw_hid_send_ack(cmd, ACK_UNKNOWN_COMMAND, NULL, 0);
+            break;
     }
 }
 
@@ -308,24 +383,24 @@ void housekeeping_task_user(void) {
         // Solo intentamos sincronizar si la pantalla está ENCENDIDA.
         // Esto evita despertar al esclavo innecesariamente (parpadeos).
         if (is_oled_on()) {
-            // Recorremos las líneas para ver si alguna necesita actualizarse
-            for (int i = 0; i < OLED_NUM_LINES; i++) {
+            // Recorremos las líneas de usuario para ver si alguna necesita actualizarse
+            for (int i = 0; i < OLED_USER_LINES; i++) {
                 if (dirty_lines[i]) {
-                    // Preparamos paquete: [Indice] + [Texto]
+                    // Preparamos paquete: [Indice] + [Texto + nulo]
                     uint8_t sync_buffer[OLED_LINE_LENGTH + 1];
                     sync_buffer[0] = i;
 
-                    // Copiamos el texto
-                    strcpy((char *)&sync_buffer[1], oled_lines[i]);
+                    size_t text_len = strlen(oled_lines[i]);
+                    memcpy(&sync_buffer[1], oled_lines[i], text_len + 1);
 
                     // Calculamos tamaño real para no enviar bytes basura
-                    uint8_t packet_size = strlen(oled_lines[i]) + 2; // +1 indice +1 nulo
+                    uint8_t packet_size = text_len + 2; // +1 indice +1 nulo
 
-                    // Enviamos
-                    transaction_rpc_send(RPC_ID_OLED_SYNC, packet_size, sync_buffer);
-
-                    // Marcamos como limpia
-                    dirty_lines[i] = false;
+                    // Solo marcamos la línea como limpia si el envío fue aceptado;
+                    // si la cola RPC está llena, se reintenta en el próximo ciclo.
+                    if (transaction_rpc_send(RPC_ID_OLED_SYNC, packet_size, sync_buffer)) {
+                        dirty_lines[i] = false;
+                    }
 
                     // IMPORTANTE: Retornamos aquí.
                     // Solo enviamos UNA línea por ciclo de housekeeping para no saturar
