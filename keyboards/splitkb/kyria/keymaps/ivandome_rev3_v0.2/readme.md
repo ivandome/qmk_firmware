@@ -239,6 +239,22 @@ The left rotary encoder is programmed to control the volume whereas the right en
 ### OLEDs
 The OLEDs display the current layer at the top of the active layers stack, the Kyria logo and lock status (caps lock, num lock, scroll lock).
 
+**Slave Side Debug Panel (Custom):**
+The right OLED is currently configured with a diagnostic dashboard to monitor health and performance:
+- **Lines 0-1**: User defined text (received via RawHID/USB).
+- **Line 2 (RPC/L/S)**: 
+    - `RPC`: Total synchronization packets received.
+    - `L`: Index of the last line updated (0-3).
+    - `S`: Size of the last packet in bytes.
+- **Line 3 (Hz/Up)**: 
+    - `Hz`: Actual scan rate (loops per second). Healthy values are >1000Hz.
+    - `Up`: Uptime in seconds.
+
+**Performance Optimizations:**
+- `OLED_UPDATE_INTERVAL` is set to 100ms to prevent I2C bus saturation and keyboard lag.
+- `SPLIT_WATCHDOG_ENABLE` is disabled to prevent bootloops during slave initialization.
+- Scan rate (Hz) measurement is handled in `housekeeping_task_user` for high precision.
+
 ### Underglow
 The underglow LEDs should be red.
 

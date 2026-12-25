@@ -35,9 +35,33 @@
 #    endif
 #endif
 
+#ifdef RGB_MATRIX_ENABLE
+#    define RGB_MATRIX_KEYPRESSES // Habilita la detección de pulsaciones
+#    define ENABLE_RGB_MATRIX_SOLID_REACTIVE_SIMPLE
+#    define ENABLE_RGB_MATRIX_SOLID_REACTIVE
+#    define ENABLE_RGB_MATRIX_SOLID_REACTIVE_SPLASH
+#    define ENABLE_RGB_MATRIX_SOLID_REACTIVE_MULTIWIDE
+#    define ENABLE_RGB_MATRIX_CYCLE_ALL
+#    define ENABLE_RGB_MATRIX_CYCLE_LEFT_RIGHT
+#    define ENABLE_RGB_MATRIX_BREATHING
+#    define ENABLE_RGB_MATRIX_RAINBOW_MOVING_CHEVRON
+#endif
+
 // Use the microcontroller LED for Caps Lock
 #define LED_CAPS_LOCK_PIN 24
 #define LED_PIN_ON_STATE 0
 
 // Fix for issue slave side hangs up at cold.
-#define SPLIT_WATCHDOG_ENABLE
+// #define SPLIT_WATCHDOG_ENABLE // Desactivado para depurar bootloop en esclavo
+
+// Habilitar IDs de transacción de usuario
+// Esto le dice a QMK: "Compila el sistema RPC y crea un ID llamado RPC_ID_OLED_SYNC"
+#define SPLIT_TRANSACTION_IDS_USER RPC_ID_OLED_SYNC
+
+// #define OLED_TIMEOUT 300000 // Oled timeout in ms (0 to disable)
+#define OLED_TIMEOUT 600000 // 10 min
+
+#define SPLIT_OLED_ENABLE
+
+// Intervalo de actualización del OLED en ms (evita saturación y lag)
+#define OLED_UPDATE_INTERVAL 100
