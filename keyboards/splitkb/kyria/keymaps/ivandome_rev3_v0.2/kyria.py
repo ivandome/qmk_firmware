@@ -3,7 +3,7 @@
 
 Subcommands:
   text LINE TEXT   Show TEXT on a user OLED line (LINE 0 or 1)
-  led on|off       Overlay a solid color / turn the RGB matrix off
+  led on|off       Overlay a solid color / clear the overlay (restore effect)
   status           Query protocol version, layer and RGB state
   scan             List the QMK Raw HID interfaces found
 
@@ -13,6 +13,8 @@ The keyboard answers every command with a 32-byte ACK report:
   byte 2+: command specific payload
 """
 import argparse
+import glob
+import os
 import sys
 import time
 
@@ -57,12 +59,86 @@ def truncate_utf8(text, max_bytes):
     return bytes(out), True
 
 
+def _descriptor_is_raw_hid(descriptor):
+    """Return True if a HID report descriptor declares the QMK Raw HID usage."""
+    index = 0
+    usage_page = 0
+    length = len(descriptor)
+    while index < length:
+        prefix = descriptor[index]
+        size = prefix & 0x03
+        if size == 3:
+            size = 4
+        item_type = (prefix >> 2) & 0x03
+        item_tag = (prefix >> 4) & 0x0F
+        value = 0
+        for offset in range(size):
+            if index + 1 + offset >= length:
+                return False
+            value |= descriptor[index + 1 + offset] << (8 * offset)
+        index += 1 + size
+        if item_type == 1 and item_tag == 0:
+            usage_page = value
+        elif item_type == 2 and item_tag == 0 and usage_page == RAW_USAGE_PAGE and value == RAW_USAGE_ID:
+            return True
+    return False
+
+
+def _linux_report_descriptor(info):
+    """Best-effort read of a Linux sysfs HID report descriptor for an interface."""
+    path = info.get("path") or b""
+    if isinstance(path, bytes):
+        path = path.decode(errors="ignore")
+    candidates = []
+    if path.startswith("/dev/"):
+        hidraw_dir = os.path.join("/sys/class/hidraw", os.path.basename(path))
+        candidates += [
+            os.path.join(hidraw_dir, "device", "report_descriptor"),
+            os.path.join(hidraw_dir, "device", "..", "report_descriptor"),
+        ]
+    else:
+        usb_dir = os.path.join("/sys/bus/usb/devices", path)
+        candidates.append(os.path.join(usb_dir, "report_descriptor"))
+        candidates += sorted(glob.glob(os.path.join(usb_dir, "*", "report_descriptor")))
+        candidates += sorted(glob.glob(os.path.join(usb_dir, "*", "*", "report_descriptor")))
+
+    for candidate in candidates:
+        try:
+            with open(candidate, "rb") as handle:
+                return handle.read()
+        except OSError:
+            continue
+    return None
+
+
+def _linux_interface_has_out_endpoint(info):
+    """True when the Linux sysfs interface directory exposes an OUT endpoint."""
+    path = info.get("path") or b""
+    if isinstance(path, bytes):
+        path = path.decode(errors="ignore")
+    if not path or path.startswith("/dev/"):
+        return False
+    usb_dir = os.path.join("/sys/bus/usb/devices", path)
+    return bool(glob.glob(os.path.join(usb_dir, "ep_0*")))
+
+
+def _interface_is_raw_hid(info):
+    if info.get("usage_page") == RAW_USAGE_PAGE and info.get("usage") == RAW_USAGE_ID:
+        return True
+    # On Linux, hidapi's libusb backend reports usage_page/usage as 0 and
+    # detaches usbhid while a device is open, so the report descriptor in
+    # sysfs may be missing. Fall back to the descriptor when present and to
+    # the OUT endpoint (only Raw HID has one among QMK's HID interfaces).
+    if sys.platform.startswith("linux"):
+        descriptor = _linux_report_descriptor(info)
+        if descriptor is not None:
+            return _descriptor_is_raw_hid(descriptor)
+        return _linux_interface_has_out_endpoint(info)
+    return False
+
+
 def find_raw_hid_interfaces():
-    matches = []
-    for info in hid.enumerate(VID, PID):
-        if info.get("usage_page") == RAW_USAGE_PAGE and info.get("usage") == RAW_USAGE_ID:
-            matches.append(info)
-    return matches
+    return [info for info in hid.enumerate(VID, PID) if _interface_is_raw_hid(info)]
 
 
 def open_device():
@@ -78,6 +154,7 @@ def open_device():
             print("¿El firmware tiene RAW_ENABLE=yes y es la versión con protocolo v2?", file=sys.stderr)
         else:
             print("Asegurate de que el teclado esté conectado y de tener permisos udev.", file=sys.stderr)
+        print("Si un proceso anterior quedó colgado con el dispositivo abierto, reconectá el USB.", file=sys.stderr)
         return None
 
     device_info = matches[0]
@@ -91,9 +168,10 @@ def open_device():
 
 
 def drain_input(device):
+    # timeout_ms=0 blocks on some hidapi Linux backends, so use a tiny timeout.
     for _ in range(16):
         try:
-            if not device.read(33, 0):
+            if not device.read(33, 1):
                 break
         except Exception:
             break
@@ -175,7 +253,7 @@ def cmd_led(device, state, color_arg):
         status, response = send_command(device, [CMD_LED_OFF], CMD_LED_OFF)
         if not check_status(status, response) or response is None:
             return 1
-        print("✓ RGB matrix apagada (LED OFF).")
+        print("✓ Overlay LED apagado; animación RGB restaurada.")
         return 0
 
     try:
@@ -218,7 +296,7 @@ def cmd_scan(_args):
     for info in interfaces:
         print(
             f"VID=0x{info['vendor_id']:04x} PID=0x{info['product_id']:04x} "
-            f"interface={info.get('interface_number')} usage=0x{info['usage_page']:04x}/0x{info['usage']:02x}"
+            f"interface={info.get('interface_number')}"
         )
         print(f"  product: {info.get('product_string')}")
         print(f"  path:    {info['path']}")
@@ -236,8 +314,8 @@ def build_parser():
     text_parser.add_argument("line", type=int, choices=range(USER_LINES), metavar="LINE", help="0 o 1")
     text_parser.add_argument("text", nargs="?", default="", help="texto UTF-8 (se recorta a 21 bytes)")
 
-    led_parser = sub.add_parser("led", help="Controlar la matriz RGB")
-    led_parser.add_argument("state", choices=["on", "off"])
+    led_parser = sub.add_parser("led", help="Overlay de color fijo sobre la animación RGB")
+    led_parser.add_argument("state", choices=["on", "off"], help="'off' quita el overlay y vuelve a la animación")
     led_parser.add_argument("--color", default="#FF0000", help="color #RRGGBB para 'led on'")
 
     sub.add_parser("status", help="Consultar versión de protocolo, capa y estado RGB")

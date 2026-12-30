@@ -44,7 +44,7 @@ python3 -m venv venv
 ./venv/bin/python kyria.py text 0 "Hola Mundo"
 ./venv/bin/python kyria.py text 1 "Segunda línea"
 
-# Encender la matriz RGB con un color fijo o apagarla
+# Superponer un color fijo a la animación RGB, o volver a la animación
 ./venv/bin/python kyria.py led on --color "#00FF00"
 ./venv/bin/python kyria.py led off
 
@@ -70,7 +70,9 @@ ACK: `[0]=comando`, `[1]=estado` (`0=OK`, `1=longitud inválida`, `2=línea inv�
 Para `CMD_OLED_TEXT` OK: `[2]=línea`, `[3]=bytes aceptados`.
 Para `CMD_STATUS` OK: `[2]=versión de protocolo (2)`, `[3]=RGB habilitada`, `[4]=capa activa`, `[5]=LED host activo`, `[6]=líneas de usuario`, `[7]=máximo de bytes por línea`.
 
-La CLI descubre el teclado por **usage page `0xFF60` / usage `0x61`** (QMK Raw HID), no por número de interfaz.
+`CMD_LED_ON` superpone un color fijo sobre la animación RGB; `CMD_LED_OFF` quita ese overlay y vuelve a la animación normal (para apagar/encender la matriz usá la tecla `RM_TOGG` de la capa Adjust).
+
+La CLI descubre el teclado por **usage page `0xFF60` / usage `0x61`** (QMK Raw HID), con fallback en Linux al report descriptor de sysfs y, si el driver está desprendido, al único endpoint OUT entre las interfaces HID. No depende del número de interfaz.
 
 ## 🧠 Convenciones de Desarrollo
 

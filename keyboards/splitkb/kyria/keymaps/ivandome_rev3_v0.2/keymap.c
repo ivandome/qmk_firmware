@@ -308,8 +308,9 @@ void raw_hid_receive(uint8_t *data, uint8_t length) {
 
         case CMD_LED_OFF: {
 #ifdef RGB_MATRIX_ENABLE
+            // Quitamos el overlay del host y restauramos la animación RGB normal.
             host_led_active = false;
-            rgb_matrix_disable_noeeprom();
+            rgb_matrix_enable_noeeprom();
             raw_hid_send_ack(cmd, ACK_OK, NULL, 0);
 #else
             raw_hid_send_ack(cmd, ACK_UNKNOWN_COMMAND, NULL, 0);
