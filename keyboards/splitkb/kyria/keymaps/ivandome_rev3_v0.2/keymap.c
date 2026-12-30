@@ -289,9 +289,7 @@ bool rgb_matrix_indicators_user(void) {
         // hacen, pero los indicadores crudos pueden superar la corriente segura
         // de USB cuando los tres canales están altos.
         uint8_t val = rgb_matrix_get_val();
-        rgb_matrix_set_color_all((uint8_t)((uint16_t)host_led_r * val / 255),
-                                 (uint8_t)((uint16_t)host_led_g * val / 255),
-                                 (uint8_t)((uint16_t)host_led_b * val / 255));
+        rgb_matrix_set_color_all((uint8_t)((uint16_t)host_led_r * val / 255), (uint8_t)((uint16_t)host_led_g * val / 255), (uint8_t)((uint16_t)host_led_b * val / 255));
     }
     return true;
 }
