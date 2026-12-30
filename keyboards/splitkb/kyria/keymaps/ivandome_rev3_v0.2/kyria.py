@@ -2,7 +2,7 @@
 """Kyria rev3 host control over QMK Raw HID (protocol v2).
 
 Subcommands:
-  text LINE TEXT   Show TEXT on a user OLED line (LINE 0 or 1)
+  text LINE TEXT   Show ASCII TEXT on a user OLED line (LINE 0 or 1)
   led on|off       Overlay a solid color / clear the overlay (restore effect)
   status           Query protocol version, layer and RGB state
   scan             List the QMK Raw HID interfaces found
@@ -17,6 +17,7 @@ import glob
 import os
 import sys
 import time
+import unicodedata
 
 import hid
 
@@ -45,18 +46,30 @@ PROTOCOL_VERSION = 2
 LAYER_NAMES = ["QWERTY", "Dvorak", "Colemak-DH", "Nav", "Sym", "Function", "Adjust"]
 
 
-def truncate_utf8(text, max_bytes):
-    """Truncate text to at most max_bytes UTF-8 bytes without splitting a code point."""
-    encoded = text.encode("utf-8")
-    if len(encoded) <= max_bytes:
-        return encoded, False
-    out = bytearray()
+def sanitize_text(text, max_bytes):
+    """Map text to printable ASCII for the OLED font and truncate to max_bytes.
+
+    Returns (encoded_bytes, was_sanitized, was_truncated).
+    """
+    sanitized = []
+    changed = False
     for char in text:
-        chunk = char.encode("utf-8")
-        if len(out) + len(chunk) > max_bytes:
-            break
-        out += chunk
-    return bytes(out), True
+        if ord(char) < 32 or ord(char) == 127:
+            changed = True
+            continue
+        decomposed = unicodedata.normalize("NFKD", char)
+        base = "".join(c for c in decomposed if not unicodedata.combining(c))
+        if base and all(ord(c) < 128 for c in base):
+            if base != char:
+                changed = True
+            sanitized.append(base)
+        else:
+            changed = True
+            sanitized.append("?")
+    encoded = "".join(sanitized).encode("ascii")
+    if len(encoded) > max_bytes:
+        return encoded[:max_bytes], changed, True
+    return encoded, changed, False
 
 
 def _descriptor_is_raw_hid(descriptor):
@@ -236,13 +249,15 @@ def check_status(status, response, allow_unknown=False):
 
 
 def cmd_text(device, line, text):
-    data, truncated = truncate_utf8(text, MAX_TEXT_BYTES)
+    data, sanitized, truncated = sanitize_text(text, MAX_TEXT_BYTES)
     payload = [CMD_OLED_TEXT, line] + list(data)
     status, response = send_command(device, payload, CMD_OLED_TEXT)
     if not check_status(status, response) or response is None:
         return 1
     accepted = response[3] if len(response) > 3 else len(data)
-    print(f"✓ Línea {line} actualizada ({accepted} bytes): '{data.decode('utf-8')}'")
+    print(f"✓ Línea {line} actualizada ({accepted} bytes): '{data.decode('ascii')}'")
+    if sanitized:
+        print("⚠️  El OLED solo muestra ASCII: acentos transliterados y otros caracteres como '?'.")
     if truncated:
         print(f"⚠️  Texto recortado a {MAX_TEXT_BYTES} bytes (límite de la pantalla).")
     return 0

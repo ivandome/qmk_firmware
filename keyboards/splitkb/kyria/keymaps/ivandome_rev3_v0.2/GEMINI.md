@@ -63,7 +63,7 @@ Reportes de 32 bytes (host → teclado), con ACK de 32 bytes (teclado → host).
 | --- | --- | --- |
 | LED ON | `0x01` | `[1]=R`, `[2]=G`, `[3]=B` |
 | LED OFF | `0x02` | — |
-| Texto OLED | `0x03` | `[1]=línea (0-1)`, `[2..]=UTF-8 (máx. 21 bytes)` |
+| Texto OLED | `0x03` | `[1]=línea (0-1)`, `[2..]=ASCII imprimible (máx. 21 bytes)` |
 | Estado | `0x04` | — |
 
 ACK: `[0]=comando`, `[1]=estado` (`0=OK`, `1=longitud inválida`, `2=línea inválida`, `3=comando desconocido`).
@@ -77,6 +77,6 @@ La CLI descubre el teclado por **usage page `0xFF60` / usage `0x61`** (QMK Raw H
 ## 🧠 Convenciones de Desarrollo
 
 1. **Gestión de Memoria OLED:** Las líneas de usuario (2 líneas x 22 bytes) se almacenan en `oled_lines`. Los cambios se marcan como "sucios" (`dirty_lines`) y se sincronizan de forma asíncrona en `housekeeping_task_user`; solo se limpia el flag si el envío RPC fue aceptado.
-2. **Seguridad RawHID:** Se validan longitudes, rango de línea y terminación nula en la recepción de paquetes USB; los textos se truncan sin partir caracteres UTF-8 en el host.
+2. **Seguridad RawHID:** Se validan longitudes, rango de línea y terminación nula en la recepción de paquetes USB. La fuente del OLED solo dibuja ASCII imprimible: la CLI translitera acentos (`á`→`a`) y reemplaza otros caracteres no ASCII por `?`, y recorta a 21 bytes antes de enviar.
 3. **Depuración:** La tasa de escaneo (Hz) en el lado esclavo es un indicador crítico de salud. Valores >1000Hz son ideales.
 4. **Layout:** El teclado utiliza un sistema de capas (QWERTY, Dvorak, Colemak, Nav, Sym, Fun, Adjust) optimizado para minimalismo y ergonomía.

@@ -253,13 +253,13 @@ The right OLED is currently configured with a diagnostic dashboard to monitor he
 **Host Control (Raw HID, protocol v2):**
 Use `kyria.py` (inside the keymap folder) with the Python venv:
 ```bash
-./venv/bin/python kyria.py text 0 "Hello"      # lines 0 or 1, max 21 UTF-8 bytes
+./venv/bin/python kyria.py text 0 "Hello"      # lines 0 or 1, max 21 ASCII bytes (accents transliterated)
 ./venv/bin/python kyria.py led on --color "#00FF00"
 ./venv/bin/python kyria.py led off
 ./venv/bin/python kyria.py status
 ./venv/bin/python kyria.py scan
 ```
-Commands use 32-byte Raw HID reports: `0x01` LED ON (`R,G,B`), `0x02` LED OFF, `0x03` OLED text (`line` + UTF-8 text), `0x04` status. The keyboard replies with a 32-byte ACK (`[0]=command`, `[1]=status`, `0=OK`). `kyria.py` locates the keyboard by QMK Raw HID usage page `0xFF60` / usage `0x61`, so it is unaffected by the interface numbering. While LED ON is active it overlays a solid color on top of the RGB effect; LED OFF clears the overlay and restores the normal RGB animation.
+Commands use 32-byte Raw HID reports: `0x01` LED ON (`R,G,B`), `0x02` LED OFF, `0x03` OLED text (`line` + printable ASCII text), `0x04` status. The keyboard replies with a 32-byte ACK (`[0]=command`, `[1]=status`, `0=OK`). `kyria.py` locates the keyboard by QMK Raw HID usage page `0xFF60` / usage `0x61`, so it is unaffected by the interface numbering. While LED ON is active it overlays a solid color on top of the RGB effect; LED OFF clears the overlay and restores the normal RGB animation.
 
 **Performance Optimizations:**
 - `OLED_UPDATE_INTERVAL` is set to 100ms and enforced by the QMK core to prevent I2C bus saturation and keyboard lag.
