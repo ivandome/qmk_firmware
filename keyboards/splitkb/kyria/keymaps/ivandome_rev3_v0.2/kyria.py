@@ -3,7 +3,7 @@
 
 Subcommands:
   text LINE TEXT   Show ASCII TEXT on a user OLED line (LINE 0 or 1)
-  led on|off|blink Overlay a solid color / clear it / blink it several times
+  led on|off|blink|pulse  Solid color / clear it / blink / pulse brightness
   status           Query protocol version, layer and RGB state
   scan             List the QMK Raw HID interfaces found
 
@@ -14,6 +14,7 @@ The keyboard answers every command with a 32-byte ACK report:
 """
 import argparse
 import glob
+import math
 import os
 import sys
 import time
@@ -284,6 +285,8 @@ def cmd_led(device, state, color_arg, times=3, period_ms=250):
         print(f"✓ LED ON color R:{r} G:{g} B:{b} (sobrescribe el efecto mientras esté activo).")
         return 0
 
+    if state == "pulse":
+        return _cmd_led_pulse(device, r, g, b, times, period_ms)
     return _cmd_led_blink(device, r, g, b, times, period_ms)
 
 
@@ -310,6 +313,45 @@ def _cmd_led_blink(device, r, g, b, times, period_ms):
     if not ok or not restored:
         return 1
     print(f"✓ Parpadeo x{times} en R:{r} G:{g} B:{b} ({int(period * 1000)} ms por fase); animación restaurada.")
+    return 0
+
+
+def _cmd_led_pulse(device, r, g, b, times, period_ms):
+    # Pulso suave (seno^2): la intensidad sube y baja dentro de cada período.
+    # times == 0 pulsa hasta Ctrl+C; en ambos casos restaura la animación.
+    if times < 0:
+        print("✗ --times no puede ser negativo", file=sys.stderr)
+        return 1
+    period = max(period_ms, 100) / 1000.0
+    step = 0.03
+    start = time.monotonic()
+    deadline = start + period * times if times > 0 else None
+    ok = True
+    try:
+        while True:
+            now = time.monotonic()
+            if deadline is not None and now >= deadline:
+                break
+            phase = ((now - start) % period) / period
+            level = math.sin(math.pi * phase) ** 2
+            color = [int(round(channel * level)) for channel in (r, g, b)]
+            status, response = send_command(device, [CMD_LED_ON, *color], CMD_LED_ON)
+            if not check_status(status, response) or response is None:
+                ok = False
+                break
+            next_tick = start + (int((now - start) / step) + 1) * step
+            delay = next_tick - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
+    except KeyboardInterrupt:
+        print("\nPulso interrumpido por el usuario.")
+    finally:
+        status, response = send_command(device, [CMD_LED_OFF], CMD_LED_OFF)
+        restored = check_status(status, response) and response is not None
+    if not ok or not restored:
+        return 1
+    count = f"x{times}" if times > 0 else "continuo"
+    print(f"✓ Pulso {count} en R:{r} G:{g} B:{b} (período {int(period * 1000)} ms); animación restaurada.")
     return 0
 
 
@@ -361,11 +403,15 @@ def build_parser():
 
     led_parser = sub.add_parser("led", help="Overlay de color fijo sobre la animación RGB")
     led_parser.add_argument(
-        "state", choices=["on", "off", "blink"], help="'off' quita el overlay; 'blink' parpadea y al final lo quita"
+        "state",
+        choices=["on", "off", "blink", "pulse"],
+        help="'off' quita el overlay; 'blink' parpadea; 'pulse' pulsa suavemente; ambos lo quitan al final",
     )
-    led_parser.add_argument("--color", default="#FF0000", help="color #RRGGBB para 'led on' / 'led blink'")
-    led_parser.add_argument("--times", type=int, default=3, help="cantidad de parpadeos para 'led blink'")
-    led_parser.add_argument("--period-ms", type=int, default=250, help="ms por fase encendido/apagado en 'led blink'")
+    led_parser.add_argument("--color", default="#FF0000", help="color #RRGGBB para 'led on' / 'blink' / 'pulse'")
+    led_parser.add_argument("--times", type=int, default=3, help="repeticiones para 'blink'/'pulse' (0 = continuo en 'pulse')")
+    led_parser.add_argument(
+        "--period-ms", type=int, default=250, help="ms por fase en 'blink' / período completo en 'pulse'"
+    )
 
     sub.add_parser("status", help="Consultar versión de protocolo, capa y estado RGB")
     sub.add_parser("scan", help="Listar interfaces QMK Raw HID encontradas")

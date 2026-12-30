@@ -47,6 +47,7 @@ python3 -m venv venv
 # Superponer un color fijo a la animación RGB (ambas mitades), parpadear, o volver a la animación
 ./venv/bin/python kyria.py led on --color "#00FF00"
 ./venv/bin/python kyria.py led blink --color "#FF69B4" --times 5 --period-ms 250
+./venv/bin/python kyria.py led pulse --color "#FF0000" --times 3 --period-ms 1000   # 0 = continuo (Ctrl+C)
 ./venv/bin/python kyria.py led off
 
 # Consultar versión de protocolo, capa activa y estado RGB
@@ -71,7 +72,7 @@ ACK: `[0]=comando`, `[1]=estado` (`0=OK`, `1=longitud inválida`, `2=línea inv�
 Para `CMD_OLED_TEXT` OK: `[2]=línea`, `[3]=bytes aceptados`.
 Para `CMD_STATUS` OK: `[2]=versión de protocolo (2)`, `[3]=RGB habilitada`, `[4]=capa activa`, `[5]=LED host activo`, `[6]=líneas de usuario`, `[7]=máximo de bytes por línea`.
 
-`CMD_LED_ON` superpone un color fijo sobre la animación RGB; `CMD_LED_OFF` quita ese overlay y vuelve a la animación normal (para apagar/encender la matriz usá la tecla `RM_TOGG` de la capa Adjust). El overlay se sincroniza al lado esclavo con el RPC `RPC_ID_LED_SYNC`, así que ambas mitades muestran el mismo color, y se escala por la luminosidad configurada de la matriz (`rgb_matrix_get_val()`, tope 128) para no exceder la corriente de USB. `led blink` alterna color/negro `--times` veces con `--period-ms` por fase y termina restaurando la animación.
+`CMD_LED_ON` superpone un color fijo sobre la animación RGB; `CMD_LED_OFF` quita ese overlay y vuelve a la animación normal (para apagar/encender la matriz usá la tecla `RM_TOGG` de la capa Adjust). El overlay se sincroniza al lado esclavo con el RPC `RPC_ID_LED_SYNC`, así que ambas mitades muestran el mismo color, y se escala por la luminosidad configurada de la matriz (`rgb_matrix_get_val()`, tope 128) para no exceder la corriente de USB. `led blink` alterna color/negro `--times` veces con `--period-ms` por fase y termina restaurando la animación. `led pulse` hace lo mismo pero con intensidad senoidal suave (`sen^2`) dentro de cada período; con `--times 0` pulsa hasta Ctrl+C y en ambos casos restaura la animación.
 
 La CLI descubre el teclado por **usage page `0xFF60` / usage `0x61`** (QMK Raw HID), con fallback en Linux al report descriptor de sysfs y, si el driver está desprendido, al único endpoint OUT entre las interfaces HID. No depende del número de interfaz.
 
