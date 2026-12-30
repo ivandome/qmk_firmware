@@ -247,6 +247,25 @@ void slave_oled_sync_handler(uint8_t in_buflen, const void *in_data, uint8_t out
     oled_lines[line_idx][text_len] = '\0';
 }
 
+#ifdef RGB_MATRIX_ENABLE
+static bool    host_led_active = false;
+static uint8_t host_led_r = 0, host_led_g = 0, host_led_b = 0;
+static bool    led_sync_dirty = false;
+
+// El esclavo recibe el estado del overlay por RPC y lo aplica en su propio
+// rgb_matrix_indicators_user(), así ambos lados muestran el mismo color.
+void slave_led_sync_handler(uint8_t in_buflen, const void *in_data, uint8_t out_buflen, void *out_data) {
+    (void)out_buflen;
+    (void)out_data;
+    if (in_buflen < 4) return;
+    const uint8_t *d = (const uint8_t *)in_data;
+    host_led_active  = d[0] != 0;
+    host_led_r       = d[1];
+    host_led_g       = d[2];
+    host_led_b       = d[3];
+}
+#endif
+
 void keyboard_pre_init_user(void) {
     gpio_set_pin_output(24);
     gpio_write_pin_high(24);
@@ -255,13 +274,13 @@ void keyboard_pre_init_user(void) {
 void keyboard_post_init_user(void) {
     // Registrar RPC para sincronización
     transaction_register_rpc(RPC_ID_OLED_SYNC, slave_oled_sync_handler);
+#ifdef RGB_MATRIX_ENABLE
+    transaction_register_rpc(RPC_ID_LED_SYNC, slave_led_sync_handler);
+#endif
 }
 
 // --- RECEPCIÓN RAW HID ---
 #ifdef RGB_MATRIX_ENABLE
-static bool    host_led_active = false;
-static uint8_t host_led_r = 0, host_led_g = 0, host_led_b = 0;
-
 // Se ejecuta después de cada efecto: pinta el color pedido por el host
 // por encima de la animación activa mientras host_led_active esté en true.
 bool rgb_matrix_indicators_user(void) {
@@ -298,6 +317,7 @@ void raw_hid_receive(uint8_t *data, uint8_t length) {
             host_led_g      = data[2];
             host_led_b      = data[3];
             host_led_active = true;
+            led_sync_dirty  = true;
             rgb_matrix_enable_noeeprom();
             uint8_t echo[3] = {host_led_r, host_led_g, host_led_b};
             raw_hid_send_ack(cmd, ACK_OK, echo, sizeof(echo));
@@ -310,6 +330,7 @@ void raw_hid_receive(uint8_t *data, uint8_t length) {
 #ifdef RGB_MATRIX_ENABLE
             // Quitamos el overlay del host y restauramos la animación RGB normal.
             host_led_active = false;
+            led_sync_dirty  = true;
             rgb_matrix_enable_noeeprom();
             raw_hid_send_ack(cmd, ACK_OK, NULL, 0);
 #else
@@ -381,6 +402,15 @@ void housekeeping_task_user(void) {
     }
 
     if (is_keyboard_master()) {
+#ifdef RGB_MATRIX_ENABLE
+        // Sincronizamos el overlay LED al lado esclavo (ambas mitades).
+        if (led_sync_dirty) {
+            uint8_t led_packet[4] = {host_led_active ? 1 : 0, host_led_r, host_led_g, host_led_b};
+            if (transaction_rpc_send(RPC_ID_LED_SYNC, sizeof(led_packet), led_packet)) {
+                led_sync_dirty = false;
+            }
+        }
+#endif
         // Solo intentamos sincronizar si la pantalla está ENCENDIDA.
         // Esto evita despertar al esclavo innecesariamente (parpadeos).
         if (is_oled_on()) {

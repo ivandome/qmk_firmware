@@ -3,7 +3,7 @@
 
 Subcommands:
   text LINE TEXT   Show ASCII TEXT on a user OLED line (LINE 0 or 1)
-  led on|off       Overlay a solid color / clear the overlay (restore effect)
+  led on|off|blink Overlay a solid color / clear it / blink it several times
   status           Query protocol version, layer and RGB state
   scan             List the QMK Raw HID interfaces found
 
@@ -263,7 +263,7 @@ def cmd_text(device, line, text):
     return 0
 
 
-def cmd_led(device, state, color_arg):
+def cmd_led(device, state, color_arg, times=3, period_ms=250):
     if state == "off":
         status, response = send_command(device, [CMD_LED_OFF], CMD_LED_OFF)
         if not check_status(status, response) or response is None:
@@ -276,10 +276,40 @@ def cmd_led(device, state, color_arg):
     except ValueError as exc:
         print(f"✗ {exc}", file=sys.stderr)
         return 1
-    status, response = send_command(device, [CMD_LED_ON, r, g, b], CMD_LED_ON)
-    if not check_status(status, response) or response is None:
+
+    if state == "on":
+        status, response = send_command(device, [CMD_LED_ON, r, g, b], CMD_LED_ON)
+        if not check_status(status, response) or response is None:
+            return 1
+        print(f"✓ LED ON color R:{r} G:{g} B:{b} (sobrescribe el efecto mientras esté activo).")
+        return 0
+
+    return _cmd_led_blink(device, r, g, b, times, period_ms)
+
+
+def _cmd_led_blink(device, r, g, b, times, period_ms):
+    # Alterna color / negro y al final quita el overlay.
+    if times < 1:
+        print("✗ --times debe ser al menos 1", file=sys.stderr)
         return 1
-    print(f"✓ LED ON color R:{r} G:{g} B:{b} (sobrescribe el efecto mientras esté activo).")
+    period = max(period_ms, 20) / 1000.0
+    ok = True
+    try:
+        for _ in range(times):
+            for color in ((r, g, b), (0, 0, 0)):
+                status, response = send_command(device, [CMD_LED_ON, *color], CMD_LED_ON)
+                if not check_status(status, response) or response is None:
+                    ok = False
+                    break
+                time.sleep(period)
+            if not ok:
+                break
+    finally:
+        status, response = send_command(device, [CMD_LED_OFF], CMD_LED_OFF)
+        restored = check_status(status, response) and response is not None
+    if not ok or not restored:
+        return 1
+    print(f"✓ Parpadeo x{times} en R:{r} G:{g} B:{b} ({int(period * 1000)} ms por fase); animación restaurada.")
     return 0
 
 
@@ -330,8 +360,12 @@ def build_parser():
     text_parser.add_argument("text", nargs="?", default="", help="texto UTF-8 (se recorta a 21 bytes)")
 
     led_parser = sub.add_parser("led", help="Overlay de color fijo sobre la animación RGB")
-    led_parser.add_argument("state", choices=["on", "off"], help="'off' quita el overlay y vuelve a la animación")
-    led_parser.add_argument("--color", default="#FF0000", help="color #RRGGBB para 'led on'")
+    led_parser.add_argument(
+        "state", choices=["on", "off", "blink"], help="'off' quita el overlay; 'blink' parpadea y al final lo quita"
+    )
+    led_parser.add_argument("--color", default="#FF0000", help="color #RRGGBB para 'led on' / 'led blink'")
+    led_parser.add_argument("--times", type=int, default=3, help="cantidad de parpadeos para 'led blink'")
+    led_parser.add_argument("--period-ms", type=int, default=250, help="ms por fase encendido/apagado en 'led blink'")
 
     sub.add_parser("status", help="Consultar versión de protocolo, capa y estado RGB")
     sub.add_parser("scan", help="Listar interfaces QMK Raw HID encontradas")
@@ -352,7 +386,7 @@ def main(argv=None):
         if args.command == "text":
             return cmd_text(device, args.line, args.text)
         if args.command == "led":
-            return cmd_led(device, args.state, args.color)
+            return cmd_led(device, args.state, args.color, args.times, args.period_ms)
         if args.command == "status":
             return cmd_status(device)
         return 1
