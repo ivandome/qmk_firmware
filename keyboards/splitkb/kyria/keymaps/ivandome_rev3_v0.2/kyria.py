@@ -3,7 +3,7 @@
 
 Subcommands:
   text LINE TEXT   Show ASCII TEXT on a user OLED line (LINE 0 or 1)
-  led on|off|blink|pulse  Solid color / clear it / blink / pulse brightness
+  led on|off|blink|pulse|sweep  Solid / clear / blink / pulse / moving light column
   status           Query protocol version, layer and RGB state
   scan             List the QMK Raw HID interfaces found
 
@@ -33,6 +33,7 @@ CMD_LED_ON = 0x01
 CMD_LED_OFF = 0x02
 CMD_OLED_TEXT = 0x03
 CMD_STATUS = 0x04
+CMD_LED_SWEEP = 0x05
 
 STATUS_NAMES = {
     0: "OK",
@@ -45,6 +46,7 @@ USER_LINES = 2
 MAX_TEXT_BYTES = 21
 PROTOCOL_VERSION = 2
 LAYER_NAMES = ["QWERTY", "Dvorak", "Colemak-DH", "Nav", "Sym", "Function", "Adjust"]
+OVERLAY_MODES = {0: "apagado", 1: "color sólido", 2: "barrido"}
 
 
 def sanitize_text(text, max_bytes):
@@ -264,7 +266,7 @@ def cmd_text(device, line, text):
     return 0
 
 
-def cmd_led(device, state, color_arg, times=3, period_ms=250):
+def cmd_led(device, state, color_arg, times=3, period_ms=None):
     if state == "off":
         status, response = send_command(device, [CMD_LED_OFF], CMD_LED_OFF)
         if not check_status(status, response) or response is None:
@@ -285,8 +287,12 @@ def cmd_led(device, state, color_arg, times=3, period_ms=250):
         print(f"✓ LED ON color R:{r} G:{g} B:{b} (sobrescribe el efecto mientras esté activo).")
         return 0
 
+    if period_ms is None:
+        period_ms = 3000 if state == "sweep" else 250
     if state == "pulse":
         return _cmd_led_pulse(device, r, g, b, times, period_ms)
+    if state == "sweep":
+        return _cmd_led_sweep(device, r, g, b, times, period_ms)
     return _cmd_led_blink(device, r, g, b, times, period_ms)
 
 
@@ -355,6 +361,34 @@ def _cmd_led_pulse(device, r, g, b, times, period_ms):
     return 0
 
 
+def _cmd_led_sweep(device, r, g, b, times, period_ms):
+    # La columna de luz la anima el propio firmware; el host solo la lanza,
+    # espera la duración pedida y luego quita el overlay.
+    if times < 0:
+        print("✗ --times no puede ser negativo", file=sys.stderr)
+        return 1
+    period_ms = min(max(period_ms, 200), 65535)
+    payload = [CMD_LED_SWEEP, r, g, b, period_ms & 0xFF, (period_ms >> 8) & 0xFF]
+    status, response = send_command(device, payload, CMD_LED_SWEEP)
+    if not check_status(status, response) or response is None:
+        return 1
+    try:
+        if times == 0:
+            while True:
+                time.sleep(0.5)
+        else:
+            time.sleep(period_ms * times / 1000.0)
+    except KeyboardInterrupt:
+        print("\nBarrido interrumpido por el usuario.")
+    status, response = send_command(device, [CMD_LED_OFF], CMD_LED_OFF)
+    restored = check_status(status, response) and response is not None
+    if not restored:
+        return 1
+    count = f"x{times}" if times > 0 else "continuo"
+    print(f"✓ Barrido {count} en R:{r} G:{g} B:{b} (período {period_ms} ms); animación restaurada.")
+    return 0
+
+
 def cmd_status(device):
     status, response = send_command(device, [CMD_STATUS], CMD_STATUS)
     if not check_status(status, response, allow_unknown=True) or response is None:
@@ -365,12 +399,15 @@ def cmd_status(device):
     host_led = response[5] if len(response) > 5 else 0
     lines = response[6] if len(response) > 6 else 0
     max_bytes = response[7] if len(response) > 7 else 0
+    overlay_mode = response[8] if len(response) > 8 else None
     layer = LAYER_NAMES[layer_index] if layer_index < len(LAYER_NAMES) else f"layer {layer_index}"
 
     print(f"Protocolo:      v{protocol} (esperado v{PROTOCOL_VERSION})")
     print(f"Capa activa:    {layer}")
     print(f"RGB matrix:     {'encendida' if rgb_enabled else 'apagada'}")
     print(f"LED host:       {'activo' if host_led else 'inactivo'}")
+    if overlay_mode is not None:
+        print(f"Overlay LED:    {OVERLAY_MODES.get(overlay_mode, f'modo {overlay_mode}')}")
     print(f"Líneas de texto:{lines} (máx {max_bytes} bytes cada una)")
     return 0 if protocol == PROTOCOL_VERSION else 1
 
@@ -404,13 +441,18 @@ def build_parser():
     led_parser = sub.add_parser("led", help="Overlay de color fijo sobre la animación RGB")
     led_parser.add_argument(
         "state",
-        choices=["on", "off", "blink", "pulse"],
-        help="'off' quita el overlay; 'blink' parpadea; 'pulse' pulsa suavemente; ambos lo quitan al final",
+        choices=["on", "off", "blink", "pulse", "sweep"],
+        help="'off' quita el overlay; 'blink' parpadea; 'pulse' pulsa; 'sweep' recorre una columna de luz",
     )
-    led_parser.add_argument("--color", default="#FF0000", help="color #RRGGBB para 'led on' / 'blink' / 'pulse'")
-    led_parser.add_argument("--times", type=int, default=3, help="repeticiones para 'blink'/'pulse' (0 = continuo en 'pulse')")
+    led_parser.add_argument("--color", default="#FF0000", help="color #RRGGBB para 'on' / 'blink' / 'pulse' / 'sweep'")
     led_parser.add_argument(
-        "--period-ms", type=int, default=250, help="ms por fase en 'blink' / período completo en 'pulse'"
+        "--times", type=int, default=3, help="repeticiones para 'blink'/'pulse'/'sweep' (0 = continuo en 'pulse'/'sweep')"
+    )
+    led_parser.add_argument(
+        "--period-ms",
+        type=int,
+        default=None,
+        help="ms por fase en 'blink' (250) / período en 'pulse' (250) o 'sweep' (3000)",
     )
 
     sub.add_parser("status", help="Consultar versión de protocolo, capa y estado RGB")

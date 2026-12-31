@@ -47,6 +47,7 @@ volatile uint8_t slave_last_size = 0;
 #define CMD_LED_OFF 0x02
 #define CMD_OLED_TEXT 0x03
 #define CMD_STATUS 0x04
+#define CMD_LED_SWEEP 0x05
 
 // Estados de la respuesta (ACK) del teclado hacia el host
 #define ACK_OK 0
@@ -248,21 +249,35 @@ void slave_oled_sync_handler(uint8_t in_buflen, const void *in_data, uint8_t out
 }
 
 #ifdef RGB_MATRIX_ENABLE
-static bool    host_led_active = false;
-static uint8_t host_led_r = 0, host_led_g = 0, host_led_b = 0;
-static bool    led_sync_dirty = false;
+#define HOST_LED_MODE_OFF 0
+#define HOST_LED_MODE_SOLID 1
+#define HOST_LED_MODE_SWEEP 2
+
+// Geometria del barrido: los x de g_led_config van de 0 a 224.
+#define SWEEP_MAX_X 224
+#define SWEEP_CORE 8
+#define SWEEP_HALF 20
+#define SWEEP_DEFAULT_PERIOD_MS 3000
+
+static uint8_t  host_led_mode   = HOST_LED_MODE_OFF;
+static uint8_t  host_led_r      = 0;
+static uint8_t  host_led_g      = 0;
+static uint8_t  host_led_b      = 0;
+static uint16_t host_led_period = SWEEP_DEFAULT_PERIOD_MS;
+static bool     led_sync_dirty  = false;
 
 // El esclavo recibe el estado del overlay por RPC y lo aplica en su propio
-// rgb_matrix_indicators_user(), así ambos lados muestran el mismo color.
+// rgb_matrix_indicators_user(), así ambos lados muestran el mismo efecto.
 void slave_led_sync_handler(uint8_t in_buflen, const void *in_data, uint8_t out_buflen, void *out_data) {
     (void)out_buflen;
     (void)out_data;
-    if (in_buflen < 4) return;
+    if (in_buflen < 8) return;
     const uint8_t *d = (const uint8_t *)in_data;
-    host_led_active  = d[0] != 0;
-    host_led_r       = d[1];
-    host_led_g       = d[2];
-    host_led_b       = d[3];
+    host_led_mode   = d[0];
+    host_led_r      = d[1];
+    host_led_g      = d[2];
+    host_led_b      = d[3];
+    host_led_period = (uint16_t)d[4] | ((uint16_t)d[5] << 8);
 }
 #endif
 
@@ -281,15 +296,42 @@ void keyboard_post_init_user(void) {
 
 // --- RECEPCIÓN RAW HID ---
 #ifdef RGB_MATRIX_ENABLE
-// Se ejecuta después de cada efecto: pinta el color pedido por el host
-// por encima de la animación activa mientras host_led_active esté en true.
+// Se ejecuta después de cada efecto: pinta el color/efecto pedido por el host
+// por encima de la animación activa.
 bool rgb_matrix_indicators_user(void) {
-    if (host_led_active) {
-        // Escalamos por la luminosidad configurada de la matriz: los efectos lo
-        // hacen, pero los indicadores crudos pueden superar la corriente segura
-        // de USB cuando los tres canales están altos.
-        uint8_t val = rgb_matrix_get_val();
+    if (host_led_mode == HOST_LED_MODE_OFF) return true;
+
+    // Escalamos por la luminosidad configurada de la matriz: los efectos lo
+    // hacen, pero los indicadores crudos pueden superar la corriente segura
+    // de USB cuando los tres canales están altos.
+    uint8_t val = rgb_matrix_get_val();
+
+    if (host_led_mode == HOST_LED_MODE_SOLID) {
         rgb_matrix_set_color_all((uint8_t)((uint16_t)host_led_r * val / 255), (uint8_t)((uint16_t)host_led_g * val / 255), (uint8_t)((uint16_t)host_led_b * val / 255));
+        return true;
+    }
+
+    // Barrido: una columna vertical de luz que recorre de izquierda a derecha
+    // todas las x del teclado (0..224) y vuelve a empezar. Ambos lados usan el
+    // timer sincronizado de la split y la misma config de LEDs, así la columna
+    // cruza las dos mitades de forma continua.
+    uint32_t period = host_led_period ? host_led_period : SWEEP_DEFAULT_PERIOD_MS;
+    uint32_t phase  = timer_read32() % period;
+    int32_t  center = (int32_t)((uint32_t)(SWEEP_MAX_X + SWEEP_HALF * 2) * phase / period) - SWEEP_HALF;
+
+    for (uint8_t i = 0; i < RGB_MATRIX_LED_COUNT; i++) {
+        int32_t dx = (int32_t)g_led_config.point[i].x - center;
+        if (dx < 0) dx = -dx;
+
+        uint8_t level = 0;
+        if (dx <= SWEEP_CORE) {
+            level = 255;
+        } else if (dx < SWEEP_HALF) {
+            level = (uint8_t)((SWEEP_HALF - dx) * 255 / (SWEEP_HALF - SWEEP_CORE));
+        }
+
+        uint32_t factor = (uint32_t)level * val / 255;
+        rgb_matrix_set_color(i, (uint8_t)((uint32_t)host_led_r * factor / 255), (uint8_t)((uint32_t)host_led_g * factor / 255), (uint8_t)((uint32_t)host_led_b * factor / 255));
     }
     return true;
 }
@@ -320,7 +362,7 @@ void raw_hid_receive(uint8_t *data, uint8_t length) {
             host_led_r      = data[1];
             host_led_g      = data[2];
             host_led_b      = data[3];
-            host_led_active = true;
+            host_led_mode   = HOST_LED_MODE_SOLID;
             led_sync_dirty  = true;
             rgb_matrix_enable_noeeprom();
             uint8_t echo[3] = {host_led_r, host_led_g, host_led_b};
@@ -333,7 +375,28 @@ void raw_hid_receive(uint8_t *data, uint8_t length) {
         case CMD_LED_OFF: {
 #ifdef RGB_MATRIX_ENABLE
             // Quitamos el overlay del host y restauramos la animación RGB normal.
-            host_led_active = false;
+            host_led_mode  = HOST_LED_MODE_OFF;
+            led_sync_dirty = true;
+            rgb_matrix_enable_noeeprom();
+            raw_hid_send_ack(cmd, ACK_OK, NULL, 0);
+#else
+            raw_hid_send_ack(cmd, ACK_UNKNOWN_COMMAND, NULL, 0);
+#endif
+        } break;
+
+        case CMD_LED_SWEEP: {
+#ifdef RGB_MATRIX_ENABLE
+            if (length < 6) {
+                raw_hid_send_ack(cmd, ACK_INVALID_LENGTH, NULL, 0);
+                break;
+            }
+            host_led_r = data[1];
+            host_led_g = data[2];
+            host_led_b = data[3];
+            uint16_t period = (uint16_t)data[4] | ((uint16_t)data[5] << 8);
+            if (period < 200) period = 200;
+            host_led_period = period;
+            host_led_mode   = HOST_LED_MODE_SWEEP;
             led_sync_dirty  = true;
             rgb_matrix_enable_noeeprom();
             raw_hid_send_ack(cmd, ACK_OK, NULL, 0);
@@ -371,11 +434,12 @@ void raw_hid_receive(uint8_t *data, uint8_t length) {
         } break;
 
         case CMD_STATUS: {
-            uint8_t info[6] = {0};
+            uint8_t info[7] = {0};
             info[0]         = PROTOCOL_VERSION;
 #ifdef RGB_MATRIX_ENABLE
             info[1] = rgb_matrix_is_enabled();
-            info[3] = host_led_active;
+            info[3] = host_led_mode != HOST_LED_MODE_OFF;
+            info[6] = host_led_mode;
 #else
             info[1] = 0;
             info[3] = 0;
@@ -409,7 +473,7 @@ void housekeeping_task_user(void) {
 #ifdef RGB_MATRIX_ENABLE
         // Sincronizamos el overlay LED al lado esclavo (ambas mitades).
         if (led_sync_dirty) {
-            uint8_t led_packet[4] = {host_led_active ? 1 : 0, host_led_r, host_led_g, host_led_b};
+            uint8_t led_packet[8] = {host_led_mode, host_led_r, host_led_g, host_led_b, (uint8_t)(host_led_period & 0xff), (uint8_t)(host_led_period >> 8), 0, 0};
             if (transaction_rpc_send(RPC_ID_LED_SYNC, sizeof(led_packet), led_packet)) {
                 led_sync_dirty = false;
             }

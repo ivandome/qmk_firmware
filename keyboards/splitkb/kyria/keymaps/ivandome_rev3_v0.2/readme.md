@@ -257,11 +257,12 @@ Use `kyria.py` (inside the keymap folder) with the Python venv:
 ./venv/bin/python kyria.py led on --color "#00FF00"
 ./venv/bin/python kyria.py led blink --color "#FF69B4" --times 5 --period-ms 250
 ./venv/bin/python kyria.py led pulse --color "#FF0000" --times 3 --period-ms 1000
+./venv/bin/python kyria.py led sweep --color "#FF69B4" --times 2 --period-ms 3000
 ./venv/bin/python kyria.py led off
 ./venv/bin/python kyria.py status
 ./venv/bin/python kyria.py scan
 ```
-Commands use 32-byte Raw HID reports: `0x01` LED ON (`R,G,B`), `0x02` LED OFF, `0x03` OLED text (`line` + printable ASCII text), `0x04` status. The keyboard replies with a 32-byte ACK (`[0]=command`, `[1]=status`, `0=OK`). `kyria.py` locates the keyboard by QMK Raw HID usage page `0xFF60` / usage `0x61`, so it is unaffected by the interface numbering. While LED ON is active it overlays a solid color on top of the RGB effect on both halves (synced to the slave via the `RPC_ID_LED_SYNC` split RPC); LED OFF clears the overlay and restores the normal RGB animation. The overlay is scaled by the configured RGB matrix brightness to stay within USB current limits. `led blink` alternates color/black `--times` times with `--period-ms` per phase and restores the animation at the end. `led pulse` does the same with a smooth `sin^2` intensity envelope per period; `--times 0` pulses until Ctrl+C (both restore the animation).
+Commands use 32-byte Raw HID reports: `0x01` LED ON (`R,G,B`), `0x02` LED OFF, `0x03` OLED text (`line` + printable ASCII text), `0x04` status, `0x05` LED sweep (`R,G,B` + period in ms, little endian). The keyboard replies with a 32-byte ACK (`[0]=command`, `[1]=status`, `0=OK`). `kyria.py` locates the keyboard by QMK Raw HID usage page `0xFF60` / usage `0x61`, so it is unaffected by the interface numbering. While LED ON is active it overlays a solid color on top of the RGB effect on both halves (synced to the slave via the `RPC_ID_LED_SYNC` split RPC); LED OFF clears the overlay and restores the normal RGB animation. The overlay is scaled by the configured RGB matrix brightness to stay within USB current limits. `led blink` alternates color/black `--times` times with `--period-ms` per phase and restores the animation at the end. `led pulse` does the same with a smooth `sin^2` intensity envelope per period; `--times 0` pulses until Ctrl+C (both restore the animation). `led sweep` runs a firmware-side vertical light column that travels left to right across all LED x coordinates (0..224), spanning both halves, using the synchronized split timer; the state is synced to the slave through `RPC_ID_LED_SYNC`.
 
 **Performance Optimizations:**
 - `OLED_UPDATE_INTERVAL` is set to 100ms and enforced by the QMK core to prevent I2C bus saturation and keyboard lag.
