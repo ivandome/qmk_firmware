@@ -317,7 +317,7 @@ void slave_led_frame_handler(uint8_t in_buflen, const void *in_data, uint8_t out
     if (in_buflen < LED_RIGHT_COUNT * 3) return;
     const uint8_t *d = (const uint8_t *)in_data;
     for (uint8_t i = 0; i < LED_RIGHT_COUNT; i++) {
-        uint8_t idx = LED_RIGHT_START + i;
+        uint8_t idx       = LED_RIGHT_START + i;
         host_frame_r[idx] = d[i * 3];
         host_frame_g[idx] = d[i * 3 + 1];
         host_frame_b[idx] = d[i * 3 + 2];
@@ -640,7 +640,7 @@ void housekeeping_task_user(void) {
         // Sincronizamos al esclavo solo su mitad del frame arbitrario.
         if (frame_sync_dirty && host_led_mode == HOST_LED_MODE_FRAME) {
             for (uint8_t i = 0; i < LED_RIGHT_COUNT; i++) {
-                uint8_t idx          = LED_RIGHT_START + i;
+                uint8_t idx                = LED_RIGHT_START + i;
                 frame_tx_packet[i * 3]     = host_frame_r[idx];
                 frame_tx_packet[i * 3 + 1] = host_frame_g[idx];
                 frame_tx_packet[i * 3 + 2] = host_frame_b[idx];
