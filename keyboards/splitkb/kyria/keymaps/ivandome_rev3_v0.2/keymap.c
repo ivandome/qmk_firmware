@@ -357,12 +357,12 @@ bool rgb_matrix_indicators_user(void) {
         // de un hash de su índice, con pico suave senoidal.
         uint32_t period = host_led_period ? host_led_period : RANDOM_DEFAULT_PERIOD_MS;
         for (uint8_t i = 0; i < RGB_MATRIX_LED_COUNT; i++) {
-            uint32_t h   = ((uint32_t)i + 1) * 2654435761u;
-            uint32_t per = period * (3 + ((h >> 16) % 5)) / 5; // 0.6x .. 1.4x
-            uint8_t  a   = (uint8_t)(((uint64_t)now * 256 / per) + (h & 0xFF));
-            uint8_t  v   = sin8(a);
-            v            = scale8(v, v);
-            v            = scale8(v, v);
+            uint32_t h      = ((uint32_t)i + 1) * 2654435761u;
+            uint32_t per    = period * (3 + ((h >> 16) % 5)) / 5; // 0.6x .. 1.4x
+            uint8_t  a      = (uint8_t)(((uint64_t)now * 256 / per) + (h & 0xFF));
+            uint8_t  v      = sin8(a);
+            v               = scale8(v, v);
+            v               = scale8(v, v);
             uint32_t factor = (uint32_t)v * val / 255;
             rgb_matrix_set_color(i, (uint8_t)((uint32_t)host_led_r * factor / 255), (uint8_t)((uint32_t)host_led_g * factor / 255), (uint8_t)((uint32_t)host_led_b * factor / 255));
         }
