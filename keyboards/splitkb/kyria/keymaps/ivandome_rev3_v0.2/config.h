@@ -55,8 +55,9 @@
 // #define SPLIT_WATCHDOG_ENABLE // Desactivado para depurar bootloop en esclavo
 
 // Habilitar IDs de transacción de usuario
-// Esto le dice a QMK: "Compila el sistema RPC y crea un ID llamado RPC_ID_OLED_SYNC"
-#define SPLIT_TRANSACTION_IDS_USER RPC_ID_OLED_SYNC
+// RPC_ID_OLED_SYNC: texto del OLED maestro -> esclavo
+// RPC_ID_LED_SYNC: overlay LED del host maestro -> esclavo
+#define SPLIT_TRANSACTION_IDS_USER RPC_ID_OLED_SYNC, RPC_ID_LED_SYNC
 
 // #define OLED_TIMEOUT 300000 // Oled timeout in ms (0 to disable)
 #define OLED_TIMEOUT 600000 // 10 min
