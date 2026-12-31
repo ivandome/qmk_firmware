@@ -3,7 +3,7 @@
 
 Subcommands:
   text LINE TEXT   Show ASCII TEXT on a user OLED line (LINE 0 or 1)
-  led on|off|blink|pulse|sweep  Solid / clear / blink / pulse / moving light column
+  led <mode> ...   on/off/blink/pulse/sweep/random/rainbow/gradient LED effects
   status           Query protocol version, layer and RGB state
   scan             List the QMK Raw HID interfaces found
 
@@ -34,19 +34,22 @@ CMD_LED_OFF = 0x02
 CMD_OLED_TEXT = 0x03
 CMD_STATUS = 0x04
 CMD_LED_SWEEP = 0x05
+CMD_LED_EFFECT = 0x06
 
 STATUS_NAMES = {
     0: "OK",
     1: "longitud inválida",
     2: "línea inválida",
     3: "comando desconocido",
+    4: "modo inválido",
 }
+EFFECT_MODES = {"random": 3, "rainbow": 4, "gradient": 5}
 
 USER_LINES = 2
 MAX_TEXT_BYTES = 21
 PROTOCOL_VERSION = 2
 LAYER_NAMES = ["QWERTY", "Dvorak", "Colemak-DH", "Nav", "Sym", "Function", "Adjust"]
-OVERLAY_MODES = {0: "apagado", 1: "color sólido", 2: "barrido"}
+OVERLAY_MODES = {0: "apagado", 1: "color sólido", 2: "barrido", 3: "destellos aleatorios", 4: "arcoíris", 5: "gradiente"}
 
 
 def sanitize_text(text, max_bytes):
@@ -266,7 +269,7 @@ def cmd_text(device, line, text):
     return 0
 
 
-def cmd_led(device, state, color_arg, times=3, period_ms=None):
+def cmd_led(device, state, color_arg, color2_arg="#00FFFF", times=3, period_ms=None):
     if state == "off":
         status, response = send_command(device, [CMD_LED_OFF], CMD_LED_OFF)
         if not check_status(status, response) or response is None:
@@ -286,6 +289,14 @@ def cmd_led(device, state, color_arg, times=3, period_ms=None):
             return 1
         print(f"✓ LED ON color R:{r} G:{g} B:{b} (sobrescribe el efecto mientras esté activo).")
         return 0
+
+    if state in EFFECT_MODES:
+        try:
+            r2, g2, b2 = parse_color(color2_arg)
+        except ValueError as exc:
+            print(f"✗ --color2: {exc}", file=sys.stderr)
+            return 1
+        return _cmd_led_effect(device, state, (r, g, b), (r2, g2, b2), period_ms)
 
     if period_ms is None:
         period_ms = 3000 if state == "sweep" else 250
@@ -358,6 +369,23 @@ def _cmd_led_pulse(device, r, g, b, times, period_ms):
         return 1
     count = f"x{times}" if times > 0 else "continuo"
     print(f"✓ Pulso {count} en R:{r} G:{g} B:{b} (período {int(period * 1000)} ms); animación restaurada.")
+    return 0
+
+
+def _cmd_led_effect(device, name, color1, color2, period_ms):
+    # Efectos locales de firmware: quedan corriendo hasta otro comando o led off.
+    mode = EFFECT_MODES[name]
+    if period_ms is None:
+        period_ms = {"random": 1200, "rainbow": 5000, "gradient": 0}[name]
+    period_ms = min(max(period_ms, 0), 65535)
+    r, g, b = color1
+    r2, g2, b2 = color2
+    payload = [CMD_LED_EFFECT, mode, r, g, b, r2, g2, b2, period_ms & 0xFF, (period_ms >> 8) & 0xFF]
+    status, response = send_command(device, payload, CMD_LED_EFFECT)
+    if not check_status(status, response) or response is None:
+        return 1
+    extra = f" (período {period_ms} ms)" if period_ms else ""
+    print(f"✓ Efecto {name} activo con R:{r} G:{g} B:{b}{extra}; se detiene con 'led off'.")
     return 0
 
 
@@ -441,10 +469,11 @@ def build_parser():
     led_parser = sub.add_parser("led", help="Overlay de color fijo sobre la animación RGB")
     led_parser.add_argument(
         "state",
-        choices=["on", "off", "blink", "pulse", "sweep"],
-        help="'off' quita el overlay; 'blink' parpadea; 'pulse' pulsa; 'sweep' recorre una columna de luz",
+        choices=["on", "off", "blink", "pulse", "sweep", "random", "rainbow", "gradient"],
+        help="on/off/blink/pulse/sweep/random/rainbow/gradient",
     )
-    led_parser.add_argument("--color", default="#FF0000", help="color #RRGGBB para 'on' / 'blink' / 'pulse' / 'sweep'")
+    led_parser.add_argument("--color", default="#FF0000", help="color #RRGGBB principal")
+    led_parser.add_argument("--color2", default="#00FFFF", help="color #RRGGBB secundaria (gradient)")
     led_parser.add_argument(
         "--times", type=int, default=3, help="repeticiones para 'blink'/'pulse'/'sweep' (0 = continuo en 'pulse'/'sweep')"
     )
@@ -452,7 +481,7 @@ def build_parser():
         "--period-ms",
         type=int,
         default=None,
-        help="ms por fase en 'blink' (250) / período en 'pulse' (250) o 'sweep' (3000)",
+        help="ms por fase en 'blink' (250) / período en 'pulse' (250), 'sweep' (3000), 'random' (1200), 'rainbow' (5000)",
     )
 
     sub.add_parser("status", help="Consultar versión de protocolo, capa y estado RGB")
@@ -474,7 +503,7 @@ def main(argv=None):
         if args.command == "text":
             return cmd_text(device, args.line, args.text)
         if args.command == "led":
-            return cmd_led(device, args.state, args.color, args.times, args.period_ms)
+            return cmd_led(device, args.state, args.color, args.color2, args.times, args.period_ms)
         if args.command == "status":
             return cmd_status(device)
         return 1
