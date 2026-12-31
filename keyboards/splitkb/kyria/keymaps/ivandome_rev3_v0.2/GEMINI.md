@@ -16,7 +16,8 @@ Este proyecto contiene un firmware altamente personalizado para el teclado split
 
 - `keymap.c`: Lógica principal del teclado, gestión de capas, protocolo RawHID, y manejo de transacciones RPC.
 - `config.h` & `rules.mk`: Configuración de hardware, habilitación de RawHID, Consola y Matrix RGB.
-- `kyria.py`: CLI única para interactuar con el teclado desde el terminal.
+- `kyria.py`: CLI única para interactuar con el teclado desde el terminal (incluye `send_led_frame()`).
+- `kyria_anim.py`: animaciones arbitrarias por LED desde la PC (plasma, rainbow, wave, noise, random).
 - `venv/`: Entorno virtual Python para las dependencias de los scripts.
 
 ## 🛠️ Comandos de Construcción y Uso
@@ -54,6 +55,10 @@ python3 -m venv venv
 ./venv/bin/python kyria.py led gradient --color "#FF0000" --color2 "#0000FF"     # gradiente espacial
 ./venv/bin/python kyria.py led off
 
+# Animaciones arbitrarias por LED desde la PC (frames Raw HID, ~20 fps)
+./venv/bin/python kyria_anim.py --effect plasma --fps 20 --seconds 5
+./venv/bin/python kyria_anim.py --effect noise --seconds 0   # hasta Ctrl+C
+
 # Consultar versión de protocolo, capa activa y estado RGB
 ./venv/bin/python kyria.py status
 
@@ -73,12 +78,13 @@ Reportes de 32 bytes (host → teclado), con ACK de 32 bytes (teclado → host).
 | Estado | `0x04` | — |
 | Barrido | `0x05` | `[1]=R`, `[2]=G`, `[3]=B`, `[4..5]=período ms (LE, mín. 200)` |
 | Efecto local | `0x06` | `[1]=modo (3=random, 4=rainbow, 5=gradient)`, `[2..4]=RGB1`, `[5..7]=RGB2`, `[8..9]=período ms (LE)` |
+| Frame LED | `0x07` | `[1]=start index`, `[2]=count (1-9) | 0x80 si commitea frame`, `[3..]=count x RGB` |
 
 ACK: `[0]=comando`, `[1]=estado` (`0=OK`, `1=longitud inválida`, `2=línea inválida`, `3=comando desconocido`).
 Para `CMD_OLED_TEXT` OK: `[2]=línea`, `[3]=bytes aceptados`.
-Para `CMD_STATUS` OK: `[2]=versión de protocolo (2)`, `[3]=RGB habilitada`, `[4]=capa activa`, `[5]=LED host activo`, `[6]=líneas de usuario`, `[7]=máximo de bytes por línea`, `[8]=modo overlay (0=apagado, 1=sólido, 2=barrido)`.
+Para `CMD_STATUS` OK: `[2]=versión de protocolo (2)`, `[3]=RGB habilitada`, `[4]=capa activa`, `[5]=LED host activo`, `[6]=líneas de usuario`, `[7]=máximo de bytes por línea`, `[8]=modo overlay (0=apagado, 1=sólido, 2=barrido, 3=random, 4=arcoriris, 5=gradiente, 6=frame host)`.
 
-`CMD_LED_ON` superpone un color fijo sobre la animación RGB; `CMD_LED_OFF` quita ese overlay y vuelve a la animación normal (para apagar/encender la matriz usá la tecla `RM_TOGG` de la capa Adjust). El overlay se sincroniza al lado esclavo con el RPC `RPC_ID_LED_SYNC`, así que ambas mitades muestran el mismo color, y se escala por la luminosidad configurada de la matriz (`rgb_matrix_get_val()`, tope 128) para no exceder la corriente de USB. `led blink` alterna color/negro `--times` veces con `--period-ms` por fase y termina restaurando la animación. `led pulse` hace lo mismo pero con intensidad senoidal suave (`sen^2`) dentro de cada período; con `--times 0` pulsa hasta Ctrl+C y en ambos casos restaura la animación. `led sweep` corre en el firmware un barrido de una columna vertical de luz que recorre las x de los LEDs (0..224) de izquierda a derecha atravesando ambas mitades; usa el timer sincronizado de la split. `led random` (destellos aleatorios con fase y período por LED derivados de un hash), `led rainbow` (arcoíris por x que rota el matiz) y `led gradient` (gradiente espacial color1→color2) también corren en firmware hasta que se manda `led off` o otro efecto. El estado se sincroniza al esclavo por `RPC_ID_LED_SYNC` (paquete de 10 bytes: modo, RGB1, RGB2, período), así ambas mitades muestran el mismo efecto.
+`CMD_LED_ON` superpone un color fijo sobre la animación RGB; `CMD_LED_OFF` quita ese overlay y vuelve a la animación normal (para apagar/encender la matriz usá la tecla `RM_TOGG` de la capa Adjust). El overlay se sincroniza al lado esclavo con el RPC `RPC_ID_LED_SYNC`, así que ambas mitades muestran el mismo color, y se escala por la luminosidad configurada de la matriz (`rgb_matrix_get_val()`, tope 128) para no exceder la corriente de USB. `led blink` alterna color/negro `--times` veces con `--period-ms` por fase y termina restaurando la animación. `led pulse` hace lo mismo pero con intensidad senoidal suave (`sen^2`) dentro de cada período; con `--times 0` pulsa hasta Ctrl+C y en ambos casos restaura la animación. `led sweep` corre en el firmware un barrido de una columna vertical de luz que recorre las x de los LEDs (0..224) de izquierda a derecha atravesando ambas mitades; usa el timer sincronizado de la split. `led random` (destellos aleatorios con fase y período por LED derivados de un hash), `led rainbow` (arcoíris por x que rota el matiz) y `led gradient` (gradiente espacial color1→color2) también corren en firmware hasta que se manda `led off` o otro efecto. El estado se sincroniza al esclavo por `RPC_ID_LED_SYNC` (paquete de 10 bytes: modo, RGB1, RGB2, período), así ambas mitades muestran el mismo efecto. En modo `frame` (6) el host envía los 62 LEDs en chunks de hasta 9 (`CMD_LED_FRAME`); el maestro guarda el frame y al commitear reenvía la mitad esclava (31 LEDs x 3 bytes = 93 bytes) por `RPC_ID_LED_FRAME_SYNC` (`RPC_M2S_BUFFER_SIZE 128`). `kyria_anim.py` usa esta API para dibujar cualquier animación desde Python; los colores también se escalan por `rgb_matrix_get_val()`.
 
 La CLI descubre el teclado por **usage page `0xFF60` / usage `0x61`** (QMK Raw HID), con fallback en Linux al report descriptor de sysfs y, si el driver está desprendido, al único endpoint OUT entre las interfaces HID. No depende del número de interfaz.
 

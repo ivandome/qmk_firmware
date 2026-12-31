@@ -57,7 +57,11 @@
 // Habilitar IDs de transacción de usuario
 // RPC_ID_OLED_SYNC: texto del OLED maestro -> esclavo
 // RPC_ID_LED_SYNC: overlay LED del host maestro -> esclavo
-#define SPLIT_TRANSACTION_IDS_USER RPC_ID_OLED_SYNC, RPC_ID_LED_SYNC
+// RPC_ID_LED_FRAME_SYNC: frame arbitrario del host (mitad esclava)
+#define SPLIT_TRANSACTION_IDS_USER RPC_ID_OLED_SYNC, RPC_ID_LED_SYNC, RPC_ID_LED_FRAME_SYNC
+
+// Buffer RPC para poder enviar el frame LED de la mitad esclava (31 LEDs x 3 bytes)
+#define RPC_M2S_BUFFER_SIZE 128
 
 // #define OLED_TIMEOUT 300000 // Oled timeout in ms (0 to disable)
 #define OLED_TIMEOUT 600000 // 10 min

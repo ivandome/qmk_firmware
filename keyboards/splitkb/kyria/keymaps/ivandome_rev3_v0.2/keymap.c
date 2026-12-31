@@ -51,6 +51,7 @@ volatile uint8_t slave_last_size = 0;
 #define CMD_STATUS 0x04
 #define CMD_LED_SWEEP 0x05
 #define CMD_LED_EFFECT 0x06
+#define CMD_LED_FRAME 0x07
 
 // Estados de la respuesta (ACK) del teclado hacia el host
 #define ACK_OK 0
@@ -58,6 +59,7 @@ volatile uint8_t slave_last_size = 0;
 #define ACK_INVALID_LINE 2
 #define ACK_UNKNOWN_COMMAND 3
 #define ACK_INVALID_MODE 4
+#define ACK_INVALID_INDEX 5
 
 enum layers {
     _QWERTY = 0,
@@ -259,6 +261,12 @@ void slave_oled_sync_handler(uint8_t in_buflen, const void *in_data, uint8_t out
 #    define HOST_LED_MODE_RANDOM 3
 #    define HOST_LED_MODE_RAINBOW 4
 #    define HOST_LED_MODE_GRADIENT 5
+#    define HOST_LED_MODE_FRAME 6
+
+// Mitad derecha (esclava) del layout: los LED globales [RIGHT_START .. COUNT-1].
+#    define LED_RIGHT_START (RGB_MATRIX_LED_COUNT / 2)
+#    define LED_RIGHT_COUNT (RGB_MATRIX_LED_COUNT - LED_RIGHT_START)
+#    define LED_FRAME_MAX_CHUNK 9
 
 // Geometria del barrido: los x de g_led_config van de 0 a 224.
 #    define SWEEP_MAX_X 224
@@ -278,6 +286,13 @@ static uint8_t  host_led_b2     = 0;
 static uint16_t host_led_period = SWEEP_DEFAULT_PERIOD_MS;
 static bool     led_sync_dirty  = false;
 
+// Frame arbitrario enviado por el host (RGB por LED).
+static uint8_t host_frame_r[RGB_MATRIX_LED_COUNT];
+static uint8_t host_frame_g[RGB_MATRIX_LED_COUNT];
+static uint8_t host_frame_b[RGB_MATRIX_LED_COUNT];
+static bool    frame_sync_dirty = false;
+static uint8_t frame_tx_packet[LED_RIGHT_COUNT * 3];
+
 // El esclavo recibe el estado del overlay por RPC y lo aplica en su propio
 // rgb_matrix_indicators_user(), así ambos lados muestran el mismo efecto.
 void slave_led_sync_handler(uint8_t in_buflen, const void *in_data, uint8_t out_buflen, void *out_data) {
@@ -294,6 +309,21 @@ void slave_led_sync_handler(uint8_t in_buflen, const void *in_data, uint8_t out_
     host_led_b2      = d[6];
     host_led_period  = (uint16_t)d[7] | ((uint16_t)d[8] << 8);
 }
+
+// El esclavo recibe los colores de su mitad (LEDs RIGHT_START..) por RPC.
+void slave_led_frame_handler(uint8_t in_buflen, const void *in_data, uint8_t out_buflen, void *out_data) {
+    (void)out_buflen;
+    (void)out_data;
+    if (in_buflen < LED_RIGHT_COUNT * 3) return;
+    const uint8_t *d = (const uint8_t *)in_data;
+    for (uint8_t i = 0; i < LED_RIGHT_COUNT; i++) {
+        uint8_t idx = LED_RIGHT_START + i;
+        host_frame_r[idx] = d[i * 3];
+        host_frame_g[idx] = d[i * 3 + 1];
+        host_frame_b[idx] = d[i * 3 + 2];
+    }
+    host_led_mode = HOST_LED_MODE_FRAME;
+}
 #endif
 
 void keyboard_pre_init_user(void) {
@@ -306,6 +336,7 @@ void keyboard_post_init_user(void) {
     transaction_register_rpc(RPC_ID_OLED_SYNC, slave_oled_sync_handler);
 #ifdef RGB_MATRIX_ENABLE
     transaction_register_rpc(RPC_ID_LED_SYNC, slave_led_sync_handler);
+    transaction_register_rpc(RPC_ID_LED_FRAME_SYNC, slave_led_frame_handler);
 #endif
 }
 
@@ -324,6 +355,14 @@ bool rgb_matrix_indicators_user(void) {
 
     if (host_led_mode == HOST_LED_MODE_SOLID) {
         rgb_matrix_set_color_all((uint8_t)((uint16_t)host_led_r * val / 255), (uint8_t)((uint16_t)host_led_g * val / 255), (uint8_t)((uint16_t)host_led_b * val / 255));
+        return true;
+    }
+
+    if (host_led_mode == HOST_LED_MODE_FRAME) {
+        // Frame arbitrario por LED enviado desde el host (escalado por brillo).
+        for (uint8_t i = 0; i < RGB_MATRIX_LED_COUNT; i++) {
+            rgb_matrix_set_color(i, (uint8_t)((uint16_t)host_frame_r[i] * val / 255), (uint8_t)((uint16_t)host_frame_g[i] * val / 255), (uint8_t)((uint16_t)host_frame_b[i] * val / 255));
+        }
         return true;
     }
 
@@ -492,6 +531,39 @@ void raw_hid_receive(uint8_t *data, uint8_t length) {
 #endif
         } break;
 
+        case CMD_LED_FRAME: {
+#ifdef RGB_MATRIX_ENABLE
+            if (length < 4) {
+                raw_hid_send_ack(cmd, ACK_INVALID_LENGTH, NULL, 0);
+                break;
+            }
+            uint8_t start  = data[1];
+            uint8_t count  = data[2] & 0x7f;
+            bool    commit = (data[2] & 0x80) != 0;
+            if (count == 0 || count > LED_FRAME_MAX_CHUNK || length < (uint16_t)(3 + count * 3)) {
+                raw_hid_send_ack(cmd, ACK_INVALID_LENGTH, NULL, 0);
+                break;
+            }
+            if ((uint16_t)start + count > RGB_MATRIX_LED_COUNT) {
+                raw_hid_send_ack(cmd, ACK_INVALID_INDEX, NULL, 0);
+                break;
+            }
+            for (uint8_t i = 0; i < count; i++) {
+                uint8_t idx       = start + i;
+                host_frame_r[idx] = data[3 + i * 3];
+                host_frame_g[idx] = data[4 + i * 3];
+                host_frame_b[idx] = data[5 + i * 3];
+            }
+            host_led_mode = HOST_LED_MODE_FRAME;
+            if (commit) frame_sync_dirty = true;
+            rgb_matrix_enable_noeeprom();
+            uint8_t detail[2] = {start, count};
+            raw_hid_send_ack(cmd, ACK_OK, detail, sizeof(detail));
+#else
+            raw_hid_send_ack(cmd, ACK_UNKNOWN_COMMAND, NULL, 0);
+#endif
+        } break;
+
         case CMD_OLED_TEXT: {
             if (length < 3) {
                 raw_hid_send_ack(cmd, ACK_INVALID_LENGTH, NULL, 0);
@@ -563,6 +635,18 @@ void housekeeping_task_user(void) {
             uint8_t led_packet[10] = {host_led_mode, host_led_r, host_led_g, host_led_b, host_led_r2, host_led_g2, host_led_b2, (uint8_t)(host_led_period & 0xff), (uint8_t)(host_led_period >> 8), 0};
             if (transaction_rpc_send(RPC_ID_LED_SYNC, sizeof(led_packet), led_packet)) {
                 led_sync_dirty = false;
+            }
+        }
+        // Sincronizamos al esclavo solo su mitad del frame arbitrario.
+        if (frame_sync_dirty && host_led_mode == HOST_LED_MODE_FRAME) {
+            for (uint8_t i = 0; i < LED_RIGHT_COUNT; i++) {
+                uint8_t idx          = LED_RIGHT_START + i;
+                frame_tx_packet[i * 3]     = host_frame_r[idx];
+                frame_tx_packet[i * 3 + 1] = host_frame_g[idx];
+                frame_tx_packet[i * 3 + 2] = host_frame_b[idx];
+            }
+            if (transaction_rpc_send(RPC_ID_LED_FRAME_SYNC, sizeof(frame_tx_packet), frame_tx_packet)) {
+                frame_sync_dirty = false;
             }
         }
 #endif

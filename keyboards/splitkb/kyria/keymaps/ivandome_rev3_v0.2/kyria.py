@@ -35,6 +35,7 @@ CMD_OLED_TEXT = 0x03
 CMD_STATUS = 0x04
 CMD_LED_SWEEP = 0x05
 CMD_LED_EFFECT = 0x06
+CMD_LED_FRAME = 0x07
 
 STATUS_NAMES = {
     0: "OK",
@@ -42,6 +43,7 @@ STATUS_NAMES = {
     2: "línea inválida",
     3: "comando desconocido",
     4: "modo inválido",
+    5: "índice inválido",
 }
 EFFECT_MODES = {"random": 3, "rainbow": 4, "gradient": 5}
 
@@ -49,7 +51,9 @@ USER_LINES = 2
 MAX_TEXT_BYTES = 21
 PROTOCOL_VERSION = 2
 LAYER_NAMES = ["QWERTY", "Dvorak", "Colemak-DH", "Nav", "Sym", "Function", "Adjust"]
-OVERLAY_MODES = {0: "apagado", 1: "color sólido", 2: "barrido", 3: "destellos aleatorios", 4: "arcoíris", 5: "gradiente"}
+OVERLAY_MODES = {0: "apagado", 1: "color sólido", 2: "barrido", 3: "destellos aleatorios", 4: "arcoíris", 5: "gradiente", 6: "frame (host)"}
+LED_COUNT = 62
+FRAME_CHUNK = 9
 
 
 def sanitize_text(text, max_bytes):
@@ -196,13 +200,14 @@ def drain_input(device):
             break
 
 
-def send_command(device, payload, expect_cmd, timeout_ms=500):
+def send_command(device, payload, expect_cmd, timeout_ms=500, drain=True):
     """Send one command and wait for its ACK. Returns (status, response) or (None, None)."""
     report = [0x00] * 33
     for index, byte in enumerate(payload[:32]):
         report[index + 1] = byte
 
-    drain_input(device)
+    if drain:
+        drain_input(device)
     try:
         device.write(report)
     except Exception as exc:
@@ -229,6 +234,24 @@ def send_command(device, payload, expect_cmd, timeout_ms=500):
 
     print("Sin respuesta del teclado (timeout esperando ACK).", file=sys.stderr)
     return None, None
+
+
+def send_led_frame(device, pixels):
+    """Send one full frame of RGB_COUNT (r, g, b) tuples for all LEDs. Returns True on success."""
+    if len(pixels) != LED_COUNT:
+        raise ValueError(f"se esperaban {LED_COUNT} LEDs y se recibieron {len(pixels)}")
+    first = True
+    for start in range(0, LED_COUNT, FRAME_CHUNK):
+        chunk = pixels[start : start + FRAME_CHUNK]
+        commit = 0x80 if start + len(chunk) >= LED_COUNT else 0
+        payload = [CMD_LED_FRAME, start, len(chunk) | commit]
+        for r, g, b in chunk:
+            payload += [int(r) & 0xFF, int(g) & 0xFF, int(b) & 0xFF]
+        status, response = send_command(device, payload, CMD_LED_FRAME, drain=first)
+        first = False
+        if not check_status(status, response) or response is None:
+            return False
+    return True
 
 
 def parse_color(text):
