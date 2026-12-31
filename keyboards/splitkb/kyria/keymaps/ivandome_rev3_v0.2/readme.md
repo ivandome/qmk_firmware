@@ -266,6 +266,9 @@ Use `kyria.py` (inside the keymap folder) with the Python venv:
 # Arbitrary per-LED animations streamed from the PC
 ./venv/bin/python kyria_anim.py --effect plasma --fps 20 --seconds 5
 ./venv/bin/python kyria_anim.py --effect noise --seconds 0   # until Ctrl+C
+
+# Full showcase (~14 s): OLED text, gradient, sweep, random, rainbow and custom comet
+./venv/bin/python kyria_demo.py
 ./venv/bin/python kyria.py status
 ./venv/bin/python kyria.py scan
 ```

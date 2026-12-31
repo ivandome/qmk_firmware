@@ -18,6 +18,7 @@ Este proyecto contiene un firmware altamente personalizado para el teclado split
 - `config.h` & `rules.mk`: Configuración de hardware, habilitación de RawHID, Consola y Matrix RGB.
 - `kyria.py`: CLI única para interactuar con el teclado desde el terminal (incluye `send_led_frame()`).
 - `kyria_anim.py`: animaciones arbitrarias por LED desde la PC (plasma, rainbow, wave, noise, random).
+- `kyria_demo.py`: demo/showcase completo (~14 s) con OLED, efectos locales y cometa custom por LED.
 - `venv/`: Entorno virtual Python para las dependencias de los scripts.
 
 ## 🛠️ Comandos de Construcción y Uso
@@ -58,6 +59,9 @@ python3 -m venv venv
 # Animaciones arbitrarias por LED desde la PC (frames Raw HID, ~20 fps)
 ./venv/bin/python kyria_anim.py --effect plasma --fps 20 --seconds 5
 ./venv/bin/python kyria_anim.py --effect noise --seconds 0   # hasta Ctrl+C
+
+# Showcase completo (OLED + gradiente + sweep + random + rainbow + cometa)
+./venv/bin/python kyria_demo.py
 
 # Consultar versión de protocolo, capa activa y estado RGB
 ./venv/bin/python kyria.py status
